@@ -26,9 +26,6 @@
 
 #include <nuttx/config.h>
 
-#include <stddef.h>
-#include <stdint.h>
-
 #include <nuttx/board.h>
 #include <arch/board/board.h>
 
@@ -45,16 +42,6 @@
 /****************************************************************************
  * Private Data
  ****************************************************************************/
-
-/* MemBrowse system test re-run: 8 KB of flash and 2 KB of RAM. */
-
-static const uint8_t g_memtest_table[8192] =
-{
-  1
-};
-
-static volatile uint8_t g_memtest_buf[2048];
-static volatile size_t g_memtest_idx;
 
 /****************************************************************************
  * Private Functions
@@ -77,10 +64,6 @@ static volatile size_t g_memtest_idx;
 
 void stm32_boardinitialize(void)
 {
-  /* Keep the MemBrowse test data referenced. */
-
-  g_memtest_buf[g_memtest_idx] = g_memtest_table[g_memtest_idx];
-
   /* Configure on-board LEDs if LED support has been selected. */
 
 #ifdef CONFIG_ARCH_LEDS
