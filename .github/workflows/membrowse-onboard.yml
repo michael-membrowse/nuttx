@@ -79,8 +79,10 @@ jobs:
           )
 
           ARGS=("$NUM_COMMITS" "$BUILD_SCRIPT" "$ELF" "$TARGET_NAME" "$MEMBROWSE_API_KEY")
+          # Positional, not --api-url: membrowse 1.5.1's --binary-search
+          # uploads ignore the flag and go to the default URL.
           if [ -n "$MEMBROWSE_API_URL" ]; then
-            ARGS+=(--api-url "$MEMBROWSE_API_URL")
+            ARGS+=("$MEMBROWSE_API_URL")
           fi
           if [ -n "$LD" ]; then
             ARGS+=(--ld-scripts "$LD")
