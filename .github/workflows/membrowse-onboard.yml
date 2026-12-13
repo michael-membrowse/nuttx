@@ -67,10 +67,13 @@ jobs:
           LINKER_VARS: ${{ matrix.linker_vars }}
         run: |
           BUILD_SCRIPT=$(cat <<'BUILD_EOF'
-          # Build against the apps as they were when this commit was made:
-          # the apps' master follows nuttx's, so an older commit does not
-          # build with today's apps.
-          APPS_REV=$(git -C ../apps rev-list -1 --before="$(git log -1 --format=%cI HEAD)" origin/master)
+          # Build against the apps as they were when this commit's source
+          # was: the apps' master follows nuttx's, so an older commit does
+          # not build with today's apps. The date is the latest commit that
+          # changed anything outside .github/, so a CI-only commit on top of
+          # an older tree still gets that tree's apps.
+          SOURCE_DATE=$(git log -1 --format=%cI HEAD -- . ':(exclude).github')
+          APPS_REV=$(git -C ../apps rev-list -1 --before="$SOURCE_DATE" origin/master)
           git -C ../apps checkout -q "$APPS_REV"
           ./tools/configure.sh -l ${{ matrix.board_config }}
           echo CONFIG_DEBUG_SYMBOLS=y >> .config
