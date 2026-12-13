@@ -26,6 +26,7 @@
 
 #include <nuttx/config.h>
 
+#include <execinfo.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -76,6 +77,9 @@ FAR void *mm_realloc(FAR struct mm_heap_s *heap, FAR void *oldmem,
   size_t prevsize = 0;
   size_t nextsize = 0;
   FAR void *newmem;
+#ifdef CONFIG_MM_RECORD_STACK
+  FAR void *oldstack = NULL;
+#endif
 
   /* If oldmem is NULL, then realloc is equivalent to malloc */
 
@@ -134,12 +138,27 @@ FAR void *mm_realloc(FAR struct mm_heap_s *heap, FAR void *oldmem,
   oldnode = (FAR struct mm_allocnode_s *)
     ((FAR char *)kasan_clear_tag(oldmem) - MM_SIZEOF_ALLOCNODE);
 
-  /* We need to hold the MM mutex while we muck with the nodelist. */
+  /* We need to hold the MM mutex while we muck with the nodelist.  When
+   * the lock fails (see mm_malloc()), the old memory stays as it is.
+   */
 
-  DEBUGVERIFY(mm_lock(heap));
+  if (mm_lock(heap) < 0)
+    {
+      return NULL;
+    }
+
   kasan_bypass(true);
 
   DEBUGASSERT(MM_NODE_IS_ALLOC(oldnode));
+
+#ifdef CONFIG_MM_RECORD_STACK
+  /* The record of the old stack is removed only when a new one takes its
+   * place below; the copy paths at the end of mm_realloc() free the old
+   * block with mm_free(), which removes it there.
+   */
+
+  oldstack = oldnode->stack;
+#endif
 
   /* Check if this is a request to reduce the size of the allocation. */
 
@@ -163,7 +182,10 @@ FAR void *mm_realloc(FAR struct mm_heap_s *heap, FAR void *oldmem,
 
       kasan_bypass(false);
       mm_unlock(heap);
-      MM_ADD_BACKTRACE(heap, oldnode);
+#ifdef CONFIG_MM_RECORD_STACK
+      backtrace_remove(oldstack);
+#endif
+      MM_RECORD(heap, oldnode);
 
       return oldmem;
     }
@@ -396,7 +418,10 @@ FAR void *mm_realloc(FAR struct mm_heap_s *heap, FAR void *oldmem,
 
       kasan_bypass(false);
       mm_unlock(heap);
-      MM_ADD_BACKTRACE(heap, (FAR char *)newmem - MM_SIZEOF_ALLOCNODE);
+#ifdef CONFIG_MM_RECORD_STACK
+      backtrace_remove(oldstack);
+#endif
+      MM_RECORD(heap, (FAR char *)newmem - MM_SIZEOF_ALLOCNODE);
 
       newmem = kasan_unpoison(newmem, size - MM_ALLOCNODE_OVERHEAD);
 

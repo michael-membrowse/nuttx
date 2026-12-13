@@ -64,7 +64,7 @@ int mm_lock(FAR struct mm_heap_s *heap)
 
   if (up_interrupt_context())
     {
-#  if !defined(CONFIG_SMP)
+#  ifndef CONFIG_SMP
       /* Check the mutex value, if held by someone, then return false.
        * Or, touch the heap internal data directly.
        */
@@ -96,13 +96,21 @@ int mm_lock(FAR struct mm_heap_s *heap)
     {
       int ret;
 
-      /* A signal must not make the caller run without the lock */
+      /* A signal must not make the caller run without the lock.  Not
+       * nxmutex_lock(): it retries -ECANCELED, and the end of the process
+       * must end the wait for a heap in user memory (see mm_malloc()).
+       */
 
       do
         {
-          ret = nxmutex_lock(&heap->mm_lock);
+          ret = nxsem_wait(&heap->mm_lock.sem);
         }
       while (ret == -EINTR);
+
+      if (ret >= 0)
+        {
+          nxmutex_add_backtrace(&heap->mm_lock);
+        }
 
       return ret;
     }

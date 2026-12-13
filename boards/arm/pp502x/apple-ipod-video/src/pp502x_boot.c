@@ -26,7 +26,57 @@
 
 #include <nuttx/config.h>
 
+#include <syslog.h>
+
 #include <nuttx/board.h>
+
+#if defined(CONFIG_APPLE_IPOD_VIDEO_LCD) && \
+    defined(CONFIG_LCD_FRAMEBUFFER) && defined(CONFIG_VIDEO_FB)
+#  define HAVE_LCD_FB 1
+#  include <nuttx/video/fb.h>
+#endif
+
+#if defined(CONFIG_PP502X_I2C) && defined(CONFIG_I2C_DRIVER)
+#  include <nuttx/i2c/i2c_master.h>
+#  include "pp502x_i2c.h"
+#endif
+
+#include "apple_ipod_video.h"
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+/****************************************************************************
+ * Name: pp502x_i2c_register
+ *
+ * Description:
+ *   Register one I2C bus as /dev/i2cN.
+ *
+ ****************************************************************************/
+
+#if defined(CONFIG_PP502X_I2C) && defined(CONFIG_I2C_DRIVER)
+static void pp502x_i2c_register(int bus)
+{
+  struct i2c_master_s *i2c;
+  int ret;
+
+  i2c = pp502x_i2cbus_initialize(bus);
+  if (i2c == NULL)
+    {
+      syslog(LOG_ERR, "Failed to get I2C bus %d\n", bus);
+    }
+  else
+    {
+      ret = i2c_register(i2c, bus);
+      if (ret < 0)
+        {
+          syslog(LOG_ERR, "Failed to register /dev/i2c%d: %d\n", bus, ret);
+          pp502x_i2cbus_uninitialize(i2c);
+        }
+    }
+}
+#endif
 
 /****************************************************************************
  * Public Functions
@@ -36,13 +86,37 @@
  * Name: board_late_initialize
  *
  * Description:
- *   Called after the OS has initialized, before the init task starts.  No
- *   devices beyond the console UART are brought up yet.
+ *   Called after the OS has initialized, before the init task starts.
+ *   Registers the GPIO pins with the GPIO driver, the I2C bus as
+ *   /dev/i2c0 and the LCD as /dev/fb0, each when its driver is enabled.
  *
  ****************************************************************************/
 
 #ifdef CONFIG_BOARD_LATE_INITIALIZE
 void board_late_initialize(void)
 {
+#if defined(CONFIG_DEV_GPIO) || defined(HAVE_LCD_FB)
+  int ret;
+#endif
+
+#ifdef CONFIG_DEV_GPIO
+  ret = pp502x_dev_gpio_init();
+  if (ret < 0)
+    {
+      syslog(LOG_ERR, "Failed to initialize GPIO Driver: %d\n", ret);
+    }
+#endif
+
+#if defined(CONFIG_PP502X_I2C) && defined(CONFIG_I2C_DRIVER)
+  pp502x_i2c_register(0);
+#endif
+
+#ifdef HAVE_LCD_FB
+  ret = fb_register(0, 0);
+  if (ret < 0)
+    {
+      syslog(LOG_ERR, "Failed to register /dev/fb0: %d\n", ret);
+    }
+#endif
 }
 #endif

@@ -70,7 +70,7 @@
 
 static volatile bool g_core1_boot;
 
-extern int rp23xx_smp_call_handler(int irq, void *c, void *arg);
+extern int rp23xx_cpu_call_handler(int irq, void *c, void *arg);
 
 /****************************************************************************
  * Private Functions
@@ -167,7 +167,7 @@ static void core1_boot(void)
 
   /* Enable inter-processor FIFO interrupt */
 
-  irq_attach(RP23XX_SIO_IRQ_FIFO, rp23xx_smp_call_handler, NULL);
+  irq_attach(RP23XX_SIO_IRQ_FIFO, rp23xx_cpu_call_handler, NULL);
   up_enable_irq(RP23XX_SIO_IRQ_FIFO);
 
   g_core1_boot = true;
@@ -202,11 +202,11 @@ static void core1_boot(void)
  *   initialized.
  *
  *   The OS initialization logic calls this function repeatedly until each
- *   CPU has been started, 1 through (CONFIG_SMP_NCPUS-1).
+ *   CPU has been started, 1 through (CPU_SETSIZE-1).
  *
  * Input Parameters:
  *   cpu - The index of the CPU being started.  This will be a numeric
- *         value in the range of one to (CONFIG_SMP_NCPUS-1).
+ *         value in the range of one to (CPU_SETSIZE-1).
  *         (CPU 0 is already active)
  *
  * Returned Value:
@@ -260,7 +260,7 @@ int up_cpu_start(int cpu)
 
   /* Enable inter-processor FIFO interrupt */
 
-  irq_attach(RP23XX_SIO_IRQ_FIFO, rp23xx_smp_call_handler, NULL);
+  irq_attach(RP23XX_SIO_IRQ_FIFO, rp23xx_cpu_call_handler, NULL);
   up_enable_irq(RP23XX_SIO_IRQ_FIFO);
 
   while (!g_core1_boot);

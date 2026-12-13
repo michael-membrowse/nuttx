@@ -73,9 +73,22 @@ void riscv_cpu_boot(int cpu)
 
   riscv_ipi_clear(cpu);
 
+#ifdef CONFIG_ARCH_RV_IMSIC_IPI
+  /* IMSIC IPI: enable external interrupt and IMSIC IPI identity
+   * before waiting for the boot IPI from the primary core.
+   */
+
+  riscv_imsic_csr_write(ISELECT_EITHRESHOLD,
+                         RISCV_IMSIC_ENABLE_EITHRESHOLD);
+  riscv_imsic_csr_write(ISELECT_EIDELIVERY,
+                         RISCV_IMSIC_ENABLE_EIDELIVERY);
+  riscv_imsic_local_eie_enable(RISCV_IMSIC_IPI_ID);
+  up_enable_irq(RISCV_IRQ_EXT);
+#else
   /* Enable machine software interrupt for IPI to boot */
 
   up_enable_irq(RISCV_IRQ_SOFT);
+#endif
 
   /* Wait interrupt */
 
@@ -83,7 +96,11 @@ void riscv_cpu_boot(int cpu)
     {
       asm("WFI");
     }
+#ifdef CONFIG_ARCH_RV_IMSIC_IPI
+  while (!(READ_CSR(CSR_IP) & IP_EIP));
+#else
   while (!(READ_CSR(CSR_IP) & IP_SIP));
+#endif
 
 #ifdef CONFIG_RISCV_PERCPU_SCRATCH
   /* Initialize the per CPU areas */
@@ -108,7 +125,7 @@ void riscv_cpu_boot(int cpu)
    * water marks.
    */
 
-  riscv_stack_color(tcb->stack_alloc_ptr, 0);
+  riscv_stack_color(tcb->stack_base_ptr, 0);
 #endif
 
   /* TODO: Setup FPU */
@@ -116,6 +133,12 @@ void riscv_cpu_boot(int cpu)
   /* Clear machine software interrupt for CPU(cpu) */
 
   riscv_ipi_clear(cpu);
+
+#ifdef CONFIG_ARCH_RV_IMSIC_IPI
+  /* Claim the boot IPI that woke us up (clear IMSIC pending bit) */
+
+  SWAP_CSR(CSR_TOPEI, 0);
+#endif
 
 #ifdef CONFIG_SCHED_INSTRUMENTATION
   /* Notify that this CPU has started */
@@ -147,11 +170,11 @@ void riscv_cpu_boot(int cpu)
  *   initialized.
  *
  *   The OS initialization logic calls this function repeatedly until each
- *   CPU has been started, 1 through (CONFIG_SMP_NCPUS-1).
+ *   CPU has been started, 1 through (CPU_SETSIZE-1).
  *
  * Input Parameters:
  *   cpu - The index of the CPU being started.  This will be a numeric
- *         value in the range of one to (CONFIG_SMP_NCPUS-1).
+ *         value in the range of one to (CPU_SETSIZE-1).
  *         (CPU 0 is already active)
  *
  * Returned Value:

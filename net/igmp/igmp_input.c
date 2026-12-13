@@ -31,13 +31,13 @@
 #include <inttypes.h>
 #include <stdint.h>
 
-#include <nuttx/wdog.h>
 #include <nuttx/net/netconfig.h>
 #include <nuttx/net/netstats.h>
 #include <nuttx/net/ip.h>
 #include <nuttx/net/igmp.h>
 
 #include "devif/devif.h"
+#include "icmp/icmp.h"
 #include "igmp/igmp.h"
 #include "utils/utils.h"
 
@@ -101,6 +101,14 @@ void igmp_input(struct net_driver_s *dev)
 
   ninfo("IGMP message: %04x%04x\n",
         ipv4->destipaddr[1], ipv4->destipaddr[0]);
+
+#ifdef CONFIG_NET_IGMP_SOCKET
+  /* As on Linux, raw IPPROTO_IGMP sockets get a copy of the packet before
+   * it is checked and processed by the IGMP protocol.
+   */
+
+  icmp_igmp_deliver(dev);
+#endif
 
   /* Get the IP header length (accounting for possible options). */
 
@@ -272,7 +280,7 @@ void igmp_input(struct net_driver_s *dev)
             {
               /* This is on a specific group we have already looked up */
 
-              wd_cancel(&group->wdog);
+              work_cancel(LPWORK, &group->work);
               SET_IDLEMEMBER(group->flags);
               CLR_LASTREPORT(group->flags);
             }

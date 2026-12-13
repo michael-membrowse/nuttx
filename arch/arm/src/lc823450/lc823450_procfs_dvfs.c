@@ -79,8 +79,6 @@ static ssize_t dvfs_read(struct file *filep, char *buffer,
                          size_t buflen);
 static ssize_t dvfs_write(struct file *filep, const char *buffer,
                           size_t buflen);
-static int     dvfs_dup(const struct file *oldp,
-                        struct file *newp);
 static int     dvfs_stat(const char *relpath, struct stat *buf);
 
 /****************************************************************************
@@ -94,7 +92,6 @@ static const struct procfs_operations dvfs_procfsoperations =
   dvfs_read,      /* read */
   dvfs_write,     /* write */
   NULL,           /* poll */
-  dvfs_dup,       /* dup */
   NULL,           /* opendir */
   NULL,           /* closedir */
   NULL,           /* readdir */
@@ -181,7 +178,7 @@ static ssize_t dvfs_read(struct file *filep, char *buffer,
   size_t totalsize;
   off_t  offset = filep->f_pos;
   int    i;
-  uint64_t idletime[CONFIG_SMP_NCPUS];
+  uint64_t idletime[CPU_SETSIZE];
 
   finfo("buffer=%p buflen=%d\n", buffer, (int)buflen);
 
@@ -233,7 +230,7 @@ static ssize_t dvfs_read(struct file *filep, char *buffer,
 
   lc823450_dvfs_get_idletime(idletime);
 
-  for (i = 0; i < CONFIG_SMP_NCPUS; i++)
+  for (i = 0; i < CPU_SETSIZE; i++)
     {
       linesize = snprintf(priv->line,
                           DVFS_LINELEN,
@@ -265,73 +262,46 @@ static ssize_t dvfs_write(struct file *filep, const char *buffer,
                           size_t buflen)
 {
   char line[DVFS_LINELEN];
-  char cmd[16];
-  int  n;
-  int  tmp;
+  char *arg;
+  size_t n;
+  int tmp;
 
-  n = MIN(buflen, DVFS_LINELEN);
-  strlcpy(line, buffer, n);
-
-  n = strcspn(line, " ");
-  n = MIN(n, sizeof(cmd));
-  strlcpy(cmd, line, n);
-
-  if (0 == strcmp(cmd, "cur_freq"))
+  if (buflen == 0)
     {
-      tmp = atoi(line + (n + 1));
+      return 0;
+    }
+
+  n = MIN(buflen, sizeof(line) - 1);
+  memcpy(line, buffer, n);
+  line[n] = '\0';
+
+  arg = strchr(line, ' ');
+  if (arg != NULL)
+    {
+      *arg++ = '\0';
+    }
+
+  if (arg != NULL && strcmp(line, "cur_freq") == 0)
+    {
+      tmp = atoi(arg);
       lc823450_dvfs_set_freq(tmp);
     }
-  else if (0 == strcmp(cmd, "enable"))
+  else if (arg != NULL && strcmp(line, "enable") == 0)
     {
-      tmp = atoi(line + (n + 1));
+      tmp = atoi(arg);
       g_dvfs_enabled = tmp;
     }
-  else if (0 == strcmp(cmd, "auto"))
+  else if (arg != NULL && strcmp(line, "auto") == 0)
     {
-      tmp = atoi(line + (n + 1));
+      tmp = atoi(arg);
       g_dvfs_auto = tmp;
     }
   else
     {
-      serr("ERROR: %s not supported.\n", cmd);
+      serr("ERROR: %s not supported.\n", line);
     }
 
   return buflen;
-}
-
-/****************************************************************************
- * Name: dvfs_dup
- ****************************************************************************/
-
-static int dvfs_dup(const struct file *oldp, struct file *newp)
-{
-  struct dvfs_file_s *oldpriv;
-  struct dvfs_file_s *newpriv;
-
-  finfo("Dup %p->%p\n", oldp, newp);
-
-  /* Recover our private data from the old struct file instance */
-
-  oldpriv = (struct dvfs_file_s *)oldp->f_priv;
-  DEBUGASSERT(oldpriv);
-
-  /* Allocate a new container to hold the task and attribute selection */
-
-  newpriv = kmm_zalloc(sizeof(struct dvfs_file_s));
-  if (!newpriv)
-    {
-      ferr("ERROR: Failed to allocate file attributes\n");
-      return -ENOMEM;
-    }
-
-  /* The copy the file attributes from the old attributes to the new */
-
-  memcpy(newpriv, oldpriv, sizeof(struct dvfs_file_s));
-
-  /* Save the new attributes in the new file structure */
-
-  newp->f_priv = (void *)newpriv;
-  return OK;
 }
 
 /****************************************************************************

@@ -48,10 +48,89 @@
 #include "sim_internal.h"
 
 /****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+struct host_uart_speed_s
+{
+  unsigned int baud;  /* Baud rate */
+  speed_t      code;  /* Baud rate code of the host */
+};
+
+/****************************************************************************
  * Private Data
  ****************************************************************************/
 
 static struct termios g_cooked;
+
+/* The baud rates of the host */
+
+static const struct host_uart_speed_s g_host_speeds[] =
+{
+  { 0,       B0 },
+  { 50,      B50 },
+  { 75,      B75 },
+  { 110,     B110 },
+  { 134,     B134 },
+  { 150,     B150 },
+  { 200,     B200 },
+  { 300,     B300 },
+  { 600,     B600 },
+  { 1200,    B1200 },
+  { 1800,    B1800 },
+  { 2400,    B2400 },
+  { 4800,    B4800 },
+  { 9600,    B9600 },
+  { 19200,   B19200 },
+  { 38400,   B38400 },
+#ifdef B57600
+  { 57600,   B57600 },
+#endif
+#ifdef B115200
+  { 115200,  B115200 },
+#endif
+#ifdef B230400
+  { 230400,  B230400 },
+#endif
+#ifdef B460800
+  { 460800,  B460800 },
+#endif
+#ifdef B500000
+  { 500000,  B500000 },
+#endif
+#ifdef B576000
+  { 576000,  B576000 },
+#endif
+#ifdef B921600
+  { 921600,  B921600 },
+#endif
+#ifdef B1000000
+  { 1000000, B1000000 },
+#endif
+#ifdef B1152000
+  { 1152000, B1152000 },
+#endif
+#ifdef B1500000
+  { 1500000, B1500000 },
+#endif
+#ifdef B2000000
+  { 2000000, B2000000 },
+#endif
+#ifdef B2500000
+  { 2500000, B2500000 },
+#endif
+#ifdef B3000000
+  { 3000000, B3000000 },
+#endif
+#ifdef B3500000
+  { 3500000, B3500000 },
+#endif
+#ifdef B4000000
+  { 4000000, B4000000 },
+#endif
+};
+
+#define HOST_NSPEEDS (sizeof(g_host_speeds) / sizeof(g_host_speeds[0]))
 
 /****************************************************************************
  * Private Functions
@@ -91,7 +170,7 @@ static void restoremode(void)
 {
   /* Restore the original terminal mode */
 
-  tcsetattr(0, TCSANOW, &g_cooked);
+  host_uninterruptible(tcsetattr, 0, TCSANOW, &g_cooked);
 }
 
 /****************************************************************************
@@ -108,23 +187,23 @@ void host_uart_start(void)
 
   /* Get the current stdin terminal mode */
 
-  tcgetattr(0, &g_cooked);
+  host_uninterruptible(tcgetattr, 0, &g_cooked);
 
   /* Put stdin into raw mode */
 
-  setrawmode(0);
+  host_uninterruptible(setrawmode, 0);
 
-  host_uninterruptible_no_return(ioctl, 0, FIONBIO, &nonblock);
+  host_uninterruptible(ioctl, 0, FIONBIO, &nonblock);
 
   /* Set stdout to non-blocking to prevent write(1, ...) from blocking
    * the entire sim process when the host pipe buffer is full.
    */
 
-  host_uninterruptible_no_return(ioctl, 1, FIONBIO, &nonblock);
+  host_uninterruptible(ioctl, 1, FIONBIO, &nonblock);
 
   /* Restore the original terminal mode before exit */
 
-  atexit(restoremode);
+  host_uninterruptible(atexit, restoremode);
 }
 
 /****************************************************************************
@@ -135,12 +214,12 @@ int host_uart_open(const char *pathname)
 {
   int fd;
 
-  fd = open(pathname, O_RDWR | O_NONBLOCK);
+  fd = host_uninterruptible(open, pathname, O_RDWR | O_NONBLOCK);
   if (fd >= 0)
     {
       /* keep raw mode */
 
-      setrawmode(fd);
+      host_uninterruptible(setrawmode, fd);
     }
   else
     {
@@ -212,7 +291,7 @@ errout:
 
 void host_uart_close(int fd)
 {
-  close(fd);
+  host_uninterruptible(close, fd);
 }
 
 /****************************************************************************
@@ -225,7 +304,7 @@ int host_uart_puts(int fd, const char *buf, size_t size)
 
   do
     {
-      ret = write(fd, buf, size);
+      ret = host_uninterruptible(write, fd, buf, size);
     }
   while (ret < 0 && errno == EINTR);
 
@@ -242,7 +321,7 @@ int host_uart_gets(int fd, char *buf, size_t size)
 
   do
     {
-      ret = read(fd, buf, size);
+      ret = host_uninterruptible(read, fd, buf, size);
     }
   while (ret < 0 && errno == EINTR);
 
@@ -250,49 +329,72 @@ int host_uart_gets(int fd, char *buf, size_t size)
 }
 
 /****************************************************************************
- * Name: host_uart_getcflag
+ * Name: host_uart_getattr
  ****************************************************************************/
 
-int host_uart_getcflag(int fd, unsigned int *cflag)
+int host_uart_getattr(int fd, unsigned int *cflag, unsigned int *speed)
 {
   struct termios t;
-  int ret;
+  speed_t code;
+  size_t i;
 
-  ret = tcgetattr(fd, &t);
-  if (ret < 0)
+  if (host_uninterruptible(tcgetattr, fd, &t) < 0)
     {
-      ret = -errno;
-    }
-  else
-    {
-      *cflag = t.c_cflag;
+      return -errno;
     }
 
-  return ret;
+  code = cfgetospeed(&t);
+  for (i = 0; i < HOST_NSPEEDS; i++)
+    {
+      if (g_host_speeds[i].code == code)
+        {
+          *cflag = t.c_cflag;
+          *speed = g_host_speeds[i].baud;
+          return 0;
+        }
+    }
+
+  return -EINVAL;
 }
 
 /****************************************************************************
- * Name: host_uart_setcflag
+ * Name: host_uart_setattr
  ****************************************************************************/
 
-int host_uart_setcflag(int fd, unsigned int cflag)
+int host_uart_setattr(int fd, unsigned int cflag, unsigned int speed)
 {
   struct termios t;
-  int ret;
+  size_t i;
 
-  ret = tcgetattr(fd, &t);
-  if (!ret)
+  for (i = 0; i < HOST_NSPEEDS; i++)
     {
-      t.c_cflag = cflag;
-      ret = tcsetattr(fd, TCSANOW, &t);
+      if (g_host_speeds[i].baud == speed)
+        {
+          break;
+        }
     }
 
-  if (ret < 0)
+  if (i == HOST_NSPEEDS)
     {
-      ret = -errno;
+      return -EINVAL;
     }
 
-  return ret;
+  if (host_uninterruptible(tcgetattr, fd, &t) < 0)
+    {
+      return -errno;
+    }
+
+  /* The host may keep the baud rate in c_cflag: set it after c_cflag */
+
+  t.c_cflag = cflag;
+  if (cfsetispeed(&t, g_host_speeds[i].code) < 0 ||
+      cfsetospeed(&t, g_host_speeds[i].code) < 0 ||
+      host_uninterruptible(tcsetattr, fd, TCSANOW, &t) < 0)
+    {
+      return -errno;
+    }
+
+  return 0;
 }
 
 /****************************************************************************
@@ -305,7 +407,8 @@ bool host_uart_checkin(int fd)
 
   pfd.fd     = fd;
   pfd.events = POLLIN;
-  return poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLIN) != 0;
+  return host_uninterruptible(poll, &pfd, 1, 0) == 1 &&
+         (pfd.revents & POLLIN) != 0;
 }
 
 /****************************************************************************
@@ -318,7 +421,8 @@ bool host_uart_checkout(int fd)
 
   pfd.fd     = fd;
   pfd.events = POLLOUT;
-  return poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLOUT) != 0;
+  return host_uninterruptible(poll, &pfd, 1, 0) == 1 &&
+         (pfd.revents & POLLOUT) != 0;
 }
 
 /****************************************************************************

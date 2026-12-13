@@ -28,6 +28,7 @@
 
 #include <sys/types.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <arch/irq.h>
 #include <nuttx/debug.h>
@@ -53,6 +54,15 @@
 #endif
 
 /****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+/* ISS bits of a data abort: 10, FAR is not valid; 6, a write caused it */
+
+#define ESR_ELX_FNV             (1 << 10)
+#define ESR_ELX_WNR             (1 << 6)
+
+/****************************************************************************
  * Private Types
  ****************************************************************************/
 
@@ -72,6 +82,21 @@ struct fatal_handle_info
 
 static int default_debug_handler(uint64_t *regs, uint64_t far, uint64_t esr);
 static int default_fatal_handler(uint64_t *regs, uint64_t far, uint64_t esr);
+
+/****************************************************************************
+ * External Definitions
+ ****************************************************************************/
+
+#ifdef CONFIG_BUILD_KERNEL
+/* The code of memcpy() and memset() (libs/libc/machine/arm64).  They are
+ * not there if the C versions are in use.
+ */
+
+extern const char arm64_memcpy_start[] weak_data;
+extern const char arm64_memcpy_end[] weak_data;
+extern const char arm64_memset_start[] weak_data;
+extern const char arm64_memset_end[] weak_data;
+#endif
 
 /****************************************************************************
  * Private Data
@@ -331,31 +356,31 @@ static int default_debug_handler(uint64_t *regs, uint64_t far, uint64_t esr)
   return -1; /* "fault" */
 }
 
-static int arm64_el1_abort(uint64_t *regs, uint64_t esr)
+static int arm64_abort(uint64_t *regs, uint64_t esr)
 {
-  uint64_t                  far = read_sysreg(far_el1);
+  uint64_t                  far = read_sysreg(far_elx);
   struct fatal_handle_info *inf = g_fatal_handler + (esr & ESR_ELX_FSC);
 
   return inf->handle_fn(regs, far, esr);
 }
 
-static int arm64_el1_pc(uint64_t *regs, uint64_t esr)
+static int arm64_pc(uint64_t *regs, uint64_t esr)
 {
-  uint64_t far = read_sysreg(far_el1);
+  uint64_t far = read_sysreg(far_elx);
 
   serr("SP/PC alignment exception at 0x%" PRIx64 "\n", far);
   return -EINVAL; /* "fault" */
 }
 
-static int arm64_el1_bti(uint64_t *regs, uint64_t esr)
+static int arm64_bti(uint64_t *regs, uint64_t esr)
 {
-  uint64_t far = read_sysreg(far_el1);
+  uint64_t far = read_sysreg(far_elx);
 
   serr("BTI exception at 0x%" PRIx64 "\n", far);
   return -EINVAL; /* "fault" */
 }
 
-static int arm64_el1_undef(uint64_t *regs, uint64_t esr)
+static int arm64_undef(uint64_t *regs, uint64_t esr)
 {
   uint64_t elr = regs[REG_ELR];
   uint32_t insn;
@@ -385,9 +410,9 @@ static int arm64_el1_undef(uint64_t *regs, uint64_t esr)
   return -1;
 }
 
-static int arm64_el1_fpac(uint64_t *regs, uint64_t esr)
+static int arm64_fpac(uint64_t *regs, uint64_t esr)
 {
-  uint64_t far = read_sysreg(far_el1);
+  uint64_t far = read_sysreg(far_elx);
 
   /* Unexpected FPAC exception in the kernel. */
 
@@ -395,28 +420,27 @@ static int arm64_el1_fpac(uint64_t *regs, uint64_t esr)
   return -EINVAL;
 }
 
-static int arm64_el1_dbg(uint64_t *regs, uint64_t esr)
+static int arm64_dbg(uint64_t *regs, uint64_t esr)
 {
-  uint64_t                  far = read_sysreg(far_el1);
+  uint64_t                  far = read_sysreg(far_elx);
   struct fatal_handle_info *inf = g_debug_handler + DBG_ESR_EVT(esr);
 
   return inf->handle_fn(regs, far, esr);
 }
 
-static int arm64_el1_exception_handler(uint64_t esr,
-                                       uint64_t *regs)
+static int arm64_sync_exception_handler(uint64_t esr, uint64_t *regs)
 {
   uint32_t  ec = ESR_ELX_EC(esr);
   int       ret;
 
   switch (ec)
     {
-      /* Data/Instruction Abort at EL1 */
+      /* Data/Instruction Abort at ELx */
 
       case ESR_ELX_EC_DABT_CUR:
       case ESR_ELX_EC_IABT_CUR:
         {
-          ret = arm64_el1_abort(regs, esr);
+          ret = arm64_abort(regs, esr);
           break;
         }
 
@@ -424,7 +448,7 @@ static int arm64_el1_exception_handler(uint64_t esr,
 
       case ESR_ELX_EC_PC_ALIGN:
         {
-          ret = arm64_el1_pc(regs, esr);
+          ret = arm64_pc(regs, esr);
           break;
         }
 
@@ -435,7 +459,7 @@ static int arm64_el1_exception_handler(uint64_t esr,
       case ESR_ELX_EC_SYS64:
       case ESR_ELX_EC_UNKNOWN:
         {
-          ret = arm64_el1_undef(regs, esr);
+          ret = arm64_undef(regs, esr);
           break;
         }
 
@@ -443,7 +467,7 @@ static int arm64_el1_exception_handler(uint64_t esr,
 
       case ESR_ELX_EC_BTI:
         {
-          ret = arm64_el1_bti(regs, esr);
+          ret = arm64_bti(regs, esr);
           break;
         }
 
@@ -463,7 +487,7 @@ static int arm64_el1_exception_handler(uint64_t esr,
         {
           /* BRK instruction execution in AArch64 state */
 
-          ret = arm64_el1_dbg(regs, esr);
+          ret = arm64_dbg(regs, esr);
           break;
         }
 
@@ -473,13 +497,13 @@ static int arm64_el1_exception_handler(uint64_t esr,
            * instruction authentication failure
            */
 
-          ret = arm64_el1_fpac(regs, esr);
+          ret = arm64_fpac(regs, esr);
           break;
         }
 
       default:
         {
-          serr("64-bit el1h sync, esr = 0x%x", ec);
+          serr("sync exception, EC = 0x%" PRIx32 "\n", ec);
           ret = -EINVAL;
         }
     }
@@ -541,7 +565,7 @@ static void arm64_get_exception_info(uint64_t el, uint64_t *esr,
           break;
         }
 
-#ifdef CONFIG_ARCH_HAVE_EL3
+#ifdef CONFIG_ARM64_HAVE_EL3
       case MODE_EL3:
         {
           if (el_str != NULL)
@@ -595,24 +619,21 @@ static void arm64_get_exception_info(uint64_t el, uint64_t *esr,
 
 static int arm64_exception_handler(uint64_t *regs)
 {
-  uint64_t    el;
-  uint64_t    esr;
-  uint64_t    elr;
-  uint64_t    far;
+  uint64_t esr;
+  uint64_t elr;
+  uint64_t far;
   const char *el_str;
-  int         ret = -EINVAL;
+  int      el;
+  int      ret = -EINVAL;
 
   el = arm64_current_el();
   arm64_get_exception_info(el, &esr, &far, &elr, &el_str);
 
-  if (el == MODE_EL1)
-    {
-      ret = arm64_el1_exception_handler(esr, regs);
-    }
+  ret = arm64_sync_exception_handler(esr, regs);
 
   if (ret != 0)
     {
-      serr("CurrentEL: %s\n", el_str);
+      serr("CurrentEL: %d\n", el);
       serr("ESR_ELn: 0x%" PRIx64 "\n", esr);
       serr("FAR_ELn: 0x%" PRIx64 "\n", far);
       serr("ELR_ELn: 0x%" PRIx64 "\n", elr);
@@ -623,6 +644,129 @@ static int arm64_exception_handler(uint64_t *regs)
   return ret;
 }
 
+#ifdef CONFIG_BUILD_KERNEL
+/****************************************************************************
+ * Name: arm64_in_memcpy
+ *
+ * Description:
+ *   Return true if the address is in the code of memcpy().
+ *
+ ****************************************************************************/
+
+static bool arm64_in_memcpy(uint64_t elr)
+{
+  return arm64_memcpy_start != NULL &&
+         elr >= (uintptr_t)arm64_memcpy_start &&
+         elr < (uintptr_t)arm64_memcpy_end;
+}
+
+/****************************************************************************
+ * Name: arm64_in_memset
+ *
+ * Description:
+ *   Return true if the address is in the code of memset().
+ *
+ ****************************************************************************/
+
+static bool arm64_in_memset(uint64_t elr)
+{
+  return arm64_memset_start != NULL &&
+         elr >= (uintptr_t)arm64_memset_start &&
+         elr < (uintptr_t)arm64_memset_end;
+}
+
+/****************************************************************************
+ * Name: arm64_syscall_user_fault
+ *
+ * Description:
+ *   Return true if a kernel data abort is on a user address that a system
+ *   call touched for its caller.  Then the bad pointer came from the
+ *   caller, and only the caller must end.
+ *
+ *   An address outside the user range that has no mapping (for example
+ *   0x10) is the caller's too when memcpy() or memset() faulted on it: the
+ *   system call copies to or from a pointer that the caller gave.
+ *
+ ****************************************************************************/
+
+static bool arm64_syscall_user_fault(struct tcb_s *tcb, uint64_t *regs,
+                                     uint64_t esr, uint64_t far)
+{
+  uint64_t fsc = esr & ESR_ELX_FSC_TYPE;
+  uint64_t elr = regs[REG_ELR];
+
+  return ESR_ELX_EC(esr) == ESR_ELX_EC_DABT_CUR &&
+         (esr & ESR_ELX_FNV) == 0 &&
+         (fsc == ESR_ELX_FSC_FAULT || fsc == ESR_ELX_FSC_ACCESS ||
+          fsc == ESR_ELX_FSC_PERM) &&
+         (tcb->flags & TCB_FLAG_TTYPE_MASK) != TCB_FLAG_TTYPE_KERNEL &&
+         (tcb->flags & TCB_FLAG_SYSCALL) != 0 &&
+         (atomic_read(&tcb->shared_flags) & TCB_FLAG_EXIT_PROCESSING) == 0 &&
+         tcb->addrenv_curr == tcb->addrenv_own &&
+         (up_addrenv_user_vaddr(far) ||
+          (fsc == ESR_ELX_FSC_FAULT &&
+           (arm64_in_memcpy(elr) || arm64_in_memset(elr))));
+}
+
+/****************************************************************************
+ * Name: arm64_syscall_resume
+ *
+ * Description:
+ *   Return true if the fault is in memcpy() or memset().  Both are leaf
+ *   functions: x30 holds the return address and x0 the destination, so the
+ *   handler can return from them, and the system call can finish and
+ *   release its locks, references and memory.  If memcpy() faulted on a
+ *   read of the user source, clear the kernel destination first, so that
+ *   old kernel data does not go on in place of the user data.
+ *
+ ****************************************************************************/
+
+static bool arm64_syscall_resume(uint64_t *regs, uint64_t esr)
+{
+  uint64_t elr = regs[REG_ELR];
+  uint64_t dst = regs[REG_X0];
+  uint64_t end = regs[REG_X5];   /* dstend in arch_memcpy.S */
+
+  if (arm64_in_memcpy(elr))
+    {
+      if ((esr & ESR_ELX_WNR) == 0 && end > dst &&
+          !up_addrenv_user_vaddr(dst) && !up_addrenv_user_vaddr(end - 1))
+        {
+          memset((void *)dst, 0, end - dst);
+        }
+
+      return true;
+    }
+
+  return arm64_in_memset(elr);
+}
+
+/****************************************************************************
+ * Name: arm64_kstack_frame
+ *
+ * Description:
+ *   Move the exception frame to the top of the kernel stack, so that
+ *   _exit() does not run below the frames of the system call that faulted.
+ *
+ ****************************************************************************/
+
+static uint64_t *arm64_kstack_frame(struct tcb_s *tcb, uint64_t *regs)
+{
+#ifdef CONFIG_ARCH_KERNEL_STACK
+  uintptr_t base = (uintptr_t)tcb->xcp.kstack;
+  uintptr_t top  = base + ARCH_KERNEL_STACKSIZE - XCPTCONTEXT_SIZE;
+
+  if (base != 0 && (uintptr_t)regs >= base && (uintptr_t)regs <= top)
+    {
+      memmove((void *)top, regs, XCPTCONTEXT_SIZE);
+      regs = (uint64_t *)top;
+    }
+#endif
+
+  return regs;
+}
+#endif
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -630,33 +774,74 @@ static int arm64_exception_handler(uint64_t *regs)
 uint64_t *arm64_fatal_handler(uint64_t *regs)
 {
   struct tcb_s *tcb = this_task();
+  bool inirq = up_interrupt_context();
+  bool resume = false;
+  bool report = true;
+  bool user = false;
+  uint64_t esr;
+  uint64_t far;
   int ret;
 
   /* Nested exception are not supported */
 
-  DEBUGASSERT(!up_interrupt_context());
+  DEBUGASSERT(!inirq);
 
   tcb->xcp.regs = (uint64_t *)regs;
 
   /* Set irq flag */
 
-  write_sysreg((uintptr_t)tcb | 1, tpidr_el1);
+  g_interrupt_context = true;
 
   ret = arm64_exception_handler(regs);
 
   if (ret != 0)
     {
+      arm64_get_exception_info(arm64_current_el(), &esr, &far, NULL, NULL);
+
       if (((tcb->flags & TCB_FLAG_TTYPE_MASK) != TCB_FLAG_TTYPE_KERNEL) &&
           ((tcb->flags & TCB_FLAG_SYSCALL) == 0) &&
           ((regs[REG_SPSR] & SPSR_MODE_MASK) == SPSR_MODE_EL0T))
         {
+          user = true;
+        }
+#ifdef CONFIG_BUILD_KERNEL
+      else if (!inirq && arm64_syscall_user_fault(tcb, regs, esr, far))
+        {
+          /* A bad pointer from the caller: end the caller, not the system.
+           * In memcpy() or memset(), return from it and end the caller when
+           * the system call returns (see dispatch_syscall()).  Elsewhere
+           * end the caller now: the system call does not finish, so what
+           * it holds stays held.
+           */
+
+          resume = arm64_syscall_resume(regs, esr);
+          report = !resume || (tcb->flags & TCB_FLAG_USER_FAULT) == 0;
+          if (report)
+            {
+              _alert("Bad user address 0x%" PRIx64 " in a system call\n",
+                     far);
+            }
+
+          if (resume)
+            {
+              tcb->flags |= TCB_FLAG_USER_FAULT;
+            }
+          else
+            {
+              tcb->flags &= ~TCB_FLAG_SYSCALL;
+              regs = arm64_kstack_frame(tcb, regs);
+              tcb->xcp.regs = regs;
+            }
+
+          user = true;
+        }
+#endif
+
+      if (user)
+        {
           struct tcb_s *ptcb;
-          uint64_t esr;
           const char *reason;
           const char *desc;
-
-          arm64_get_exception_info(arm64_current_el(), &esr, NULL,
-                                   NULL, NULL);
 
           reason = esr_get_class_string(esr);
           if (reason == NULL)
@@ -675,19 +860,31 @@ uint64_t *arm64_fatal_handler(uint64_t *regs)
            * the register dump to the paths that are fatal.
            */
 
-          ptcb = nxsched_get_tcb(tcb->group->tg_pid);
+          if (report)
+            {
+              ptcb = nxsched_get_tcb(tcb->group->tg_pid);
 
-          _alert("Segmentation fault in %s (PID %d: %s)\n",
-                 ptcb != NULL ? get_task_name(ptcb) : "<gone>",
-                 tcb->pid, get_task_name(tcb));
-          _alert("Reason: %s - %s\n", reason, desc);
+              _alert("Segmentation fault in %s (PID %d: %s)\n",
+                     ptcb != NULL ? get_task_name(ptcb) : "<gone>",
+                     tcb->pid, get_task_name(tcb));
+              _alert("Reason: %s - %s\n", reason, desc);
+            }
 
-          atomic_or(&tcb->shared_flags, TCB_FLAG_FORCED_CANCEL);
+          if (resume)
+            {
+              /* Return from memcpy() or memset() to its caller */
 
-          regs[REG_ELR] = (uint64_t)_exit;
-          regs[REG_X0] = SIGSEGV;
-          regs[REG_SPSR] &= ~SPSR_MODE_MASK;
-          regs[REG_SPSR] |= SPSR_MODE_EL1H;
+              regs[REG_ELR] = regs[REG_X30];
+            }
+          else
+            {
+              atomic_or(&tcb->shared_flags, TCB_FLAG_FORCED_CANCEL);
+
+              regs[REG_ELR] = (uint64_t)_exit;
+              regs[REG_X0] = SIGSEGV;
+              regs[REG_SPSR] &= ~SPSR_MODE_MASK;
+              regs[REG_SPSR] |= SPSR_MODE_EL1H;
+            }
         }
       else
         {
@@ -699,7 +896,7 @@ uint64_t *arm64_fatal_handler(uint64_t *regs)
 
   /* Clear irq flag */
 
-  write_sysreg((uintptr_t)tcb & ~1ul, tpidr_el1);
+  g_interrupt_context = false;
 
   return regs;
 }

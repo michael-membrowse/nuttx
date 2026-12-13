@@ -1062,10 +1062,10 @@ PHY hardware reset callback ``aurix_mdio_reset`` (level control):
 
      int ret;
 
-     /* 1. Register the vendor PHY driver once at boot (not idempotent:
-      * each call consumes a driver-table slot, so do not call repeatedly).
+     /* 1. The enabled vendor PHY drivers are registered automatically by
+      * phy_initialize() during driver initialization, so the MAC does not
+      * register them here.
       */
-     rtl8221b_register();
 
      /* 2. Fill the lower-half and register with the upper-half, get the handle */
      priv->mdio_lower.ops = &g_aurix_mdio_ops;
@@ -1183,7 +1183,7 @@ PHY hardware reset callback ``aurix_mdio_reset`` (level control):
 ----------------------------------------------
 
 AURIX TC4x in BMP (Bare Metal Porting / AMP) mode runs an independent
-NuttX instance on each core (``CONFIG_NCPUS=6``, ``CONFIG_SMP_NCPUS=1`` per
+NuttX instance on each core (``CONFIG_NCPUS=6``, ``CPU_SETSIZE`` is 1 per
 core), communicating through shared memory. They share the same GETH MAC
 hardware, but each core has its own ``aurix_enet_dev_s`` / netdev.
 

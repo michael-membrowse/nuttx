@@ -262,11 +262,13 @@ const struct mountpt_operations g_unionfs_operations =
   unionfs_write,       /* write */
   unionfs_seek,        /* seek */
   unionfs_ioctl,       /* ioctl */
-  NULL,                /* mmap */
   unionfs_truncate,    /* truncate */
   NULL,                /* poll */
   NULL,                /* readv */
   NULL,                /* writev */
+#ifdef CONFIG_FS_FILEMAP
+  NULL,                /* mmap */
+#endif
 
   unionfs_sync,        /* sync */
   unionfs_dup,         /* dup */
@@ -2867,6 +2869,13 @@ static ssize_t unionfs_readlink(FAR struct inode *mountpt,
     {
       return unionfs_tryreadlink(um->um_node, relpath, um->um_prefix,
                                  buf, bufsize);
+    }
+
+  /* Only a missing path may fall through; any other error is the answer */
+
+  if (ret != -ENOENT)
+    {
+      return ret;
     }
 
   /* Path was not found on file system 1.  Try file system 2. */

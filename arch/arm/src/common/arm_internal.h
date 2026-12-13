@@ -170,7 +170,7 @@
 #ifndef __ASSEMBLY__
 /* g_interrupt_context store irq status */
 
-extern volatile bool g_interrupt_context[CONFIG_SMP_NCPUS];
+extern volatile bool g_interrupt_context[CPU_SETSIZE];
 
 typedef void (*up_vector_t)(void);
 #endif
@@ -290,7 +290,7 @@ void arm_pminitialize(void);
 
 /* Interrupt handling *******************************************************/
 
-#if CONFIG_ARCH_INTERRUPTSTACK > 7
+#if CONFIG_ARCH_INTERRUPTSTACK > 7 || !defined(CONFIG_UP)
 void weak_function arm_initialize_stack(void);
 #endif
 
@@ -523,6 +523,12 @@ void arm_color_intstack(void);
 int arm_gen_nonsecurefault(int irq, uint32_t *regs);
 #else
 # define arm_gen_nonsecurefault(i, r)  (0)
+#endif
+
+#ifdef CONFIG_ARCH_TRUSTZONE_SECURE
+void arm_panic_switch_nsec_register(void);
+#else
+# define arm_panic_switch_nsec_register()
 #endif
 
 #ifdef CONFIG_ARM_STACKCHECK

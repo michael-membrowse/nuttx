@@ -68,6 +68,10 @@
 #define udp_callback_free(dev,conn,cb) \
   devif_conn_callback_free((dev), (cb), &(conn)->sconn.s_list, &(conn)->sconn.s_listtail)
 
+#ifndef CONFIG_NET_UDP_MAX_CONNS
+#  define CONFIG_NET_UDP_MAX_CONNS 0
+#endif
+
 /* Definitions for the UDP connection struct flag field */
 
 #define _UDP_FLAG_CONNECTMODE (1 << 0) /* Bit 0:  UDP connection-mode */
@@ -168,8 +172,14 @@ struct udp_conn_s
   FAR struct devif_callback_s *sndcb;
 #endif
 
+#ifdef CONFIG_NET_IGMP
+  struct ip_mreqn mreq[CONFIG_NET_MCAST_MAX_GROUPS];
+#endif
+#ifdef CONFIG_NET_MLD
+  struct ipv6_mreq mreq6[CONFIG_NET_MCAST_MAX_GROUPS];
+#endif
 #if defined(CONFIG_NET_IGMP) || defined(CONFIG_NET_MLD)
-  struct ip_mreqn mreq;
+  unsigned int    mcast_ifindex;    /* Multicast output interface index (IP_MULTICAST_IF) */
 #endif
 
   /* The following is a list of poll structures of threads waiting for
@@ -432,6 +442,17 @@ void udp_ipv4_select(FAR struct net_driver_s *dev);
 #ifdef CONFIG_NET_IPv6
 void udp_ipv6_select(FAR struct net_driver_s *dev);
 #endif
+
+/****************************************************************************
+ * Name: udp_ip_select
+ *
+ * Description:
+ *   Configure to send or receive an UDP IPv[4|6] packet for connection
+ *
+ ****************************************************************************/
+
+void udp_ip_select(FAR struct net_driver_s *dev,
+                   FAR struct udp_conn_s *conn);
 
 /****************************************************************************
  * Name: udp_poll

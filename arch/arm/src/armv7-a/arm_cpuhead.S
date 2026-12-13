@@ -82,7 +82,7 @@
  *
  ****************************************************************************/
 
-#if CONFIG_SMP_NCPUS > 1
+#if CPU_SETSIZE > 1
 	.global	__cpu1_start
 	.type	__cpu1_start, #function
 
@@ -94,7 +94,6 @@ __cpu1_start:
 	/* Set up the stack pointer and the CPU index */
 
 	ldr		sp, .Lcpu1_stackpointer
-	sub		sp, sp, #XCPTCONTEXT_SIZE
 	mov		r5, #1
 
 	/* Then branch to the common startup logic (PC-relative) */
@@ -111,7 +110,7 @@ __cpu1_start:
 	.long	.Lcpu1_stacktop
 	.size	__cpu1_start, .-__cpu1_start
 
-#if CONFIG_SMP_NCPUS > 2
+#if CPU_SETSIZE > 2
 	.global	__cpu2_start
 	.type	__cpu2_start, #function
 
@@ -123,7 +122,6 @@ __cpu2_start:
 	/* Set up the stack pointer and the CPU index */
 
 	ldr		sp, .Lcpu2_stackpointer
-	sub		sp, sp, #XCPTCONTEXT_SIZE
 	mov		r5, #2
 
 	/* Then branch to the common startup logic (PC-relative) */
@@ -140,7 +138,7 @@ __cpu2_start:
 	.long	.Lcpu2_stacktop
 	.size	__cpu2_start, .-__cpu2_start
 
-#if CONFIG_SMP_NCPUS > 3
+#if CPU_SETSIZE > 3
 	.global	__cpu3_start
 	.type	__cpu3_start, #function
 
@@ -152,7 +150,6 @@ __cpu3_start:
 	/* Set up the stack pointer and the CPU index */
 
 	ldr		sp, .Lcpu3_stackpointer
-	sub		sp, sp, #XCPTCONTEXT_SIZE
 	mov		r5, #3
 
 	/* Then branch to the common startup logic (PC-relative) */
@@ -169,13 +166,13 @@ __cpu3_start:
 	.long	.Lcpu3_stacktop
 	.size	__cpu3_start, .-__cpu3_start
 
-#if CONFIG_SMP_NCPUS > 4
-#  error This logic needs to extended for CONFIG_SMP_NCPUS > 4
+#if CPU_SETSIZE > 4
+#  error This logic needs to extended for CPU_SETSIZE > 4
 
-#endif /* CONFIG_SMP_NCPUS > 4 */
-#endif /* CONFIG_SMP_NCPUS > 3 */
-#endif /* CONFIG_SMP_NCPUS > 2 */
-#endif /* CONFIG_SMP_NCPUS > 1 */
+#endif /* CPU_SETSIZE > 4 */
+#endif /* CPU_SETSIZE > 3 */
+#endif /* CPU_SETSIZE > 2 */
+#endif /* CPU_SETSIZE > 1 */
 
 /****************************************************************************
  * Name: .Lcpu_start
@@ -319,7 +316,7 @@ __cpu3_start:
 	orr		r0, r0, #(SCTLR_V)
 #endif
 
-#if defined(CONFIG_ARMV7A_CACHE_ROUND_ROBIN) && !defined(CONFIG_ARCH_CORTEXA5)
+#if defined(CONFIG_ARM_CACHE_ROUND_ROBIN) && !defined(CONFIG_ARCH_CORTEXA5)
 	/* Round Robin cache replacement
 	 *
 	 *   SCTLR_RR   Bit 14: The Cortex-A5 processor only supports a fixed random
@@ -333,7 +330,7 @@ __cpu3_start:
 	 * after SMP cache coherency has been setup.
 	 */
 
-#if !defined(CONFIG_ARMV7A_DCACHE_DISABLE) && !defined(CONFIG_SMP)
+#if !defined(CONFIG_ARM_DCACHE_DISABLE) && !defined(CONFIG_SMP)
 	/* Dcache enable
 	 *
 	 *   SCTLR_C    Bit 2:  DCache enable
@@ -342,7 +339,7 @@ __cpu3_start:
 	orr		r0, r0, #(SCTLR_C)
 #endif
 
-#if !defined(CONFIG_ARMV7A_ICACHE_DISABLE) && !defined(CONFIG_SMP)
+#if !defined(CONFIG_ARM_ICACHE_DISABLE) && !defined(CONFIG_SMP)
 	/* Icache enable
 	 *
 	 *   SCTLR_I    Bit 12: ICache enable
@@ -351,7 +348,7 @@ __cpu3_start:
 	orr		r0, r0, #(SCTLR_I)
 #endif
 
-#ifdef CONFIG_ARMV7A_ALIGNMENT_TRAP
+#ifdef CONFIG_ARM_ALIGNMENT_TRAP
 	/* Alignment abort enable
 	 *
 	 *   SCTLR_A    Bit 1:  Strict alignment enabled
@@ -434,22 +431,6 @@ __cpu3_start:
 
 .Lcpu_vstart:
 
-#ifdef CONFIG_STACK_COLORATION
-	/* Write a known value to the IDLE thread stack to support stack
-	 * monitoring logic
-	 */
-
-	adr		r3, .Lstkinit
-	mov		r0, sp		/* R0 = end of IDLE stack */
-	ldmia		r3, {r1, r2}	/* R1 = Size of stack; R2 = coloration */
-
-1:							/* Top of the loop */
-	sub		r1, r1, #1			/* R1 = Number of words remaining */
-	cmp		r1, #0				/* Check (nwords == 0) */
-	str		r2, [r0, #-4]!			/* Save stack color word, increment stack address */
-	bne		1b				/* Bottom of the loop */
-#endif
-
 #ifdef CONFIG_ARCH_TRUSTZONE_SECURE
 	/* Perform init the secure monitor runtime. As the following arm_boot may
 	 * using smc to perform psci related func, so the secure monitor init
@@ -468,26 +449,12 @@ __cpu3_start:
 	.size	.Lcpu_vstart, .-.Lcpu_vstart
 
 /***************************************************************************
- * Text-section constants
- ***************************************************************************/
-
-	/* Text-section constants: */
-
-#ifdef CONFIG_STACK_COLORATION
-	.type	.Lstkinit, %object
-.Lstkinit:
-	.long	SMP_STACK_WORDS - (XCPTCONTEXT_SIZE / 4)
-	.long	STACK_COLOR				/* Stack coloration word */
-	.size	.Lstkinit, . -.Lstkinit
-#endif
-
-/***************************************************************************
  * .noinit section data
  ***************************************************************************/
 
 	.section	.noinit, "aw"
 
-#if CONFIG_SMP_NCPUS > 1
+#if CPU_SETSIZE > 1
 	.align	8
 	.globl	g_cpu1_idlestack
 	.type	g_cpu1_idlestack, object
@@ -497,7 +464,7 @@ g_cpu1_idlestack:
 .Lcpu1_stacktop:
 	.size	g_cpu1_idlestack, .Lcpu1_stacktop-g_cpu1_idlestack
 
-#if CONFIG_SMP_NCPUS > 2
+#if CPU_SETSIZE > 2
 	.align	8
 	.globl	g_cpu2_idlestack
 	.type	g_cpu2_idlestack, object
@@ -507,7 +474,7 @@ g_cpu2_idlestack:
 .Lcpu2_stacktop:
 	.size	g_cpu2_idlestack, .Lcpu2_stacktop-g_cpu2_idlestack
 
-#if CONFIG_SMP_NCPUS > 3
+#if CPU_SETSIZE > 3
 	.align	8
 	.globl	g_cpu3_idlestack
 	.type	g_cpu3_idlestack, object
@@ -517,12 +484,12 @@ g_cpu3_idlestack:
 .Lcpu3_stacktop:
 	.size	g_cpu3_idlestack, .Lcpu3_stacktop-g_cpu3_idlestack
 
-#if CONFIG_SMP_NCPUS > 4
-#  error This logic needs to extended for CONFIG_SMP_NCPUS > 4
+#if CPU_SETSIZE > 4
+#  error This logic needs to extended for CPU_SETSIZE > 4
 
-#endif /* CONFIG_SMP_NCPUS > 4 */
-#endif /* CONFIG_SMP_NCPUS > 3 */
-#endif /* CONFIG_SMP_NCPUS > 2 */
-#endif /* CONFIG_SMP_NCPUS > 1 */
+#endif /* CPU_SETSIZE > 4 */
+#endif /* CPU_SETSIZE > 3 */
+#endif /* CPU_SETSIZE > 2 */
+#endif /* CPU_SETSIZE > 1 */
 #endif /* CONFIG_SMP */
 	.end

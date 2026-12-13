@@ -37,6 +37,7 @@
 
 #include <nuttx/can/can.h>
 #include <nuttx/can.h>
+#include <nuttx/spinlock.h>
 
 #include "sim_hostcan.h"
 #include "sim_internal.h"
@@ -295,6 +296,7 @@ static bool sim_can_txempty(struct can_dev_s *dev)
 static void sim_can_work(void *arg)
 {
   struct sim_canchar_s *priv = arg;
+  irqstate_t            flags = irq_save_nopreempt();
   struct canfd_frame    frame;
   struct can_hdr_s      hdr;
 #ifdef CONFIG_CAN_TIMESTAMP
@@ -329,9 +331,13 @@ static void sim_can_work(void *arg)
       hdr.ch_extid = (bool)(frame.can_id & CAN_EFF_FLAG);
 #endif
 #ifdef CONFIG_CAN_FD
-      hdr.ch_edl   = (bool)(frame.flags & CANFD_FDF);
-      hdr.ch_brs   = (bool)(frame.flags & CANFD_BRS);
-      hdr.ch_esi   = (bool)(frame.flags & CANFD_ESI);
+      /* The read size tells the frame type, flags exist only in CAN FD
+       * frames.
+       */
+
+      hdr.ch_edl   = (ret == sizeof(struct canfd_frame));
+      hdr.ch_brs   = hdr.ch_edl && (frame.flags & CANFD_BRS);
+      hdr.ch_esi   = hdr.ch_edl && (frame.flags & CANFD_ESI);
 #endif
       hdr.ch_tcf   = 0;
 #ifdef CONFIG_CAN_TIMESTAMP
@@ -346,6 +352,7 @@ static void sim_can_work(void *arg)
     }
 
 nodata:
+  irq_restore_nopreempt(flags);
   work_queue(HPWORK, &priv->worker, sim_can_work, priv, SIM_CAN_WORK_DELAY);
 }
 

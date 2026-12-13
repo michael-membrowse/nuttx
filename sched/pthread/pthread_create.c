@@ -98,7 +98,7 @@ static inline void pthread_tcb_setup(FAR struct tcb_s *ptcb,
 #if CONFIG_TASK_NAME_SIZE > 0
   /* Copy the pthread name into the TCB */
 
-  strlcpy(ptcb->name, parent->name, CONFIG_TASK_NAME_SIZE);
+  strlcpy(ptcb->name, parent->name, sizeof(ptcb->name));
 #endif /* CONFIG_TASK_NAME_SIZE */
 
   /* For pthreads, args are strictly pass-by-value; that actual
@@ -348,6 +348,17 @@ int nx_pthread_create(pthread_trampoline_t trampoline, FAR pthread_t *thread,
 #endif
     }
 
+  /* Explicit attributes can hold a priority that no policy takes, for
+   * example 0, the priority of the IDLE thread.
+   */
+
+  if (param.sched_priority < SCHED_PRIORITY_MIN ||
+      param.sched_priority > SCHED_PRIORITY_MAX)
+    {
+      ret = -EINVAL;
+      goto errout_with_tcb;
+    }
+
 #ifdef CONFIG_SCHED_SPORADIC
   if (policy == SCHED_SPORADIC)
     {
@@ -355,20 +366,9 @@ int nx_pthread_create(pthread_trampoline_t trampoline, FAR pthread_t *thread,
       clock_t repl_ticks;
       clock_t budget_ticks;
 
-      /* Validate the priority before initializing sporadic state */
+      /* Validate the sporadic parameters */
 
-      if (param.sched_priority < SCHED_PRIORITY_MIN ||
-          param.sched_priority > SCHED_PRIORITY_MAX)
-        {
-          ret = -EINVAL;
-        }
-      else
-        {
-          /* Validate the sporadic parameters */
-
-          ret = nxsched_validate_sporadic(&param, &repl_ticks,
-                                          &budget_ticks);
-        }
+      ret = nxsched_validate_sporadic(&param, &repl_ticks, &budget_ticks);
 
       /* Initialize the sporadic policy */
 

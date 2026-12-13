@@ -36,7 +36,7 @@
 
 /* g_interrupt_context store irq status */
 
-volatile bool g_interrupt_context[CONFIG_SMP_NCPUS];
+volatile bool g_interrupt_context[CPU_SETSIZE];
 
 /****************************************************************************
  * Public Functions
@@ -123,5 +123,10 @@ void up_initialize(void)
   /* Initialize the L2 cache if present and selected */
 
   arm_l2ccinitialize();
+
+#ifdef CONFIG_ARCH_TRUSTZONE_SECURE
+  arm_panic_switch_nsec_register();
+#endif
+
   board_autoled_on(LED_IRQSENABLED);
 }

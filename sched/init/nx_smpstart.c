@@ -35,6 +35,7 @@
 #include <nuttx/kmalloc.h>
 #include <nuttx/sched.h>
 #include <nuttx/sched_note.h>
+#include <nuttx/spinlock.h>
 #include <nuttx/init.h>
 
 #include "group/group.h"
@@ -52,7 +53,7 @@
  *
  * Description:
  *   This is the common start-up logic for the IDLE task for CPUs 1 through
- *   (CONFIG_SMP_NCPUS-1).  Having a start-up function such as this for the
+ *   (CPU_SETSIZE-1).  Having a start-up function such as this for the
  *   IDLE is not really an architectural necessity.  It is used only for
  *   symmetry with how other threads are started (see nxtask_start() and
  *   pthread_start()).
@@ -77,7 +78,10 @@ void nx_idle_trampoline(void)
 
   /* wait until cpu0 in idle() */
 
-  while (!OSINIT_IDLELOOP());
+  while (!OSINIT_IDLELOOP())
+    {
+      SPIN_WAIT();
+    }
 
   /* A task delivered to this CPU before it could take interrupts may have
    * lost its inter-processor interrupt.  Clear the stale request, which
@@ -133,7 +137,7 @@ int nx_smp_start(void)
 
   /* Start all of the other CPUs.  CPU0 is already running. */
 
-  for (cpu = 1; cpu < CONFIG_SMP_NCPUS; cpu++)
+  for (cpu = 1; cpu < CPU_SETSIZE; cpu++)
     {
       /* Start the CPU */
 

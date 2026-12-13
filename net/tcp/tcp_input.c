@@ -213,6 +213,8 @@ static bool tcp_snd_wnd_update(FAR struct tcp_conn_s *conn,
 
   DEBUGASSERT((tcp->flags & TCP_ACK) != 0);
 
+  conn->snd_prev_wnd = conn->snd_wnd;
+
   if (TCP_SEQ_LT(wl2, ackseq))
     {
       uint32_t nacked = TCP_SEQ_SUB(ackseq, wl2);
@@ -521,7 +523,10 @@ static void tcp_input_ofosegs(FAR struct net_driver_s *dev,
     }
 
 prepare:
-  netdev_iob_prepare(dev, false, 0);
+  if (netdev_iob_prepare(dev, false, 0) != OK)
+    {
+      nwarn("WARNING: netdev_iob_prepare failed\n");
+    }
 }
 #endif /* CONFIG_NET_TCP_OUT_OF_ORDER */
 
@@ -602,6 +607,14 @@ static void tcp_parse_option(FAR struct net_driver_s *dev,
                IPDATA(tcpiplen + 1 + i) == TCP_OPT_WS_LEN)
         {
           conn->snd_scale = IPDATA(tcpiplen + 2 + i);
+
+          /* RFC 7323 2.3: a shift count above 14 must be used as 14 */
+
+          if (conn->snd_scale > 14)
+            {
+              conn->snd_scale = 14;
+            }
+
           conn->rcv_scale = CONFIG_NET_TCP_WINDOW_SCALE_FACTOR;
           conn->flags    |= TCP_WSCALE;
         }
@@ -633,6 +646,118 @@ static void tcp_parse_option(FAR struct net_driver_s *dev,
       i += IPDATA(tcpiplen + 1 + i);
     }
 }
+
+/****************************************************************************
+ * Name: tcp_parse_sack
+ *
+ * Description:
+ *   Parse SACK options from incoming TCP header into a stack-local
+ *   temporary array, then merge them into the sender-side scoreboard
+ *   via tcp_sack_update().
+ *
+ * Input Parameters:
+ *   conn - The TCP connection of interest
+ *   tcp  - Pointer to the TCP header containing options
+ *
+ * Returned Value:
+ *   None
+ *
+ * Assumptions:
+ *   The network device is locked.
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_NET_TCP_SELECTIVE_ACK
+static void tcp_parse_sack(FAR struct tcp_conn_s *conn,
+                           FAR struct tcp_hdr_s *tcp)
+{
+  struct tcp_sack_s tmp[TCP_SACK_RANGES_MAX];
+  FAR struct tcp_sack_s *sacks;
+  uint8_t nsack = 0;
+  uint8_t opt;
+  int i;
+
+  /* No SACK capability negotiated or no options present */
+
+  if ((conn->flags & TCP_SACK) == 0 ||
+      (tcp->tcpoffset & 0xf0) <= 0x50)
+    {
+      conn->newsack = false;
+      return;
+    }
+
+  for (i = 0; i < ((tcp->tcpoffset >> 4) - 5) << 2; )
+    {
+      opt = *(tcp->optdata + i);
+      if (opt == TCP_OPT_END)
+        {
+          /* End of options. */
+
+          break;
+        }
+      else if (opt == TCP_OPT_NOOP)
+        {
+          /* NOP option. */
+
+          ++i;
+          continue;
+        }
+      else if (opt == TCP_OPT_SACK)
+        {
+          nsack = (*(tcp->optdata + 1 + i) -
+                   TCP_OPT_SACK_PERM_LEN) /
+                   (sizeof(uint32_t) * 2);
+          sacks = (FAR struct tcp_sack_s *)
+                  (tcp->optdata + i +
+                   TCP_OPT_SACK_PERM_LEN);
+
+          if (nsack > TCP_SACK_RANGES_MAX)
+            {
+              nsack = TCP_SACK_RANGES_MAX;
+            }
+
+          for (i = 0; i < nsack; i++)
+            {
+              tmp[i].left =
+                tcp_getsequence((FAR uint8_t *)&sacks[i]);
+              tmp[i].right =
+                tcp_getsequence((FAR uint8_t *)&sacks[i] + 4);
+            }
+
+          break;
+        }
+      else
+        {
+          /* All other options have a length field,
+           * so that we easily can skip past them.
+           */
+
+          if (*(tcp->optdata + 1 + i) == 0)
+            {
+              /* If the length field is zero,
+               * the options are malformed and
+               * we don't process them further.
+               */
+
+              break;
+            }
+        }
+
+      i += *(tcp->optdata + 1 + i);
+    }
+
+  if (nsack > 0)
+    {
+      /* Merge parsed SACK ranges into the scoreboard */
+
+      conn->newsack = tcp_sack_update(conn, tmp, nsack);
+    }
+  else
+    {
+      conn->newsack = false;
+    }
+}
+#endif /* CONFIG_NET_TCP_SELECTIVE_ACK */
 
 /****************************************************************************
  * Name: tcp_clear_zero_probe
@@ -672,8 +797,12 @@ static void tcp_clear_zero_probe(FAR struct tcp_conn_s *conn,
  * Name: tcp_input_dropack
  *
  * Description:
- *   Drop the data of a segment.  A new ACK in the segment is passed to the
- *   application first, as the ACK has already been accounted.
+ *   Drop the data of a segment.  The ACK in the segment has already been
+ *   accounted.  A new ACK is handled as the state machine handles it: in
+ *   ESTABLISHED and CLOSE_WAIT it goes to the application, in the closing
+ *   states it changes the state.  If it did not change the state, a
+ *   connection in LAST_ACK or CLOSING would have nothing to wait for and
+ *   would stay for ever.
  *
  * Assumptions:
  *   The network is locked.
@@ -688,13 +817,42 @@ static void tcp_input_dropack(FAR struct net_driver_s *dev,
     {
       dev->d_len    = 0;
       dev->d_sndlen = 0;
-      tcp_appsend(dev, conn, tcp_callback(dev, conn, TCP_ACKDATA) |
-                             TCP_SNDACK);
+
+      switch (conn->tcpstateflags & TCP_STATE_MASK)
+        {
+          case TCP_ESTABLISHED:
+          case TCP_CLOSE_WAIT:
+            tcp_appsend(dev, conn, tcp_callback(dev, conn, TCP_ACKDATA) |
+                                   TCP_SNDACK);
+            return;
+
+          case TCP_FIN_WAIT_1:
+            if (conn->tx_unacked == 0)
+              {
+                conn->tcpstateflags = TCP_FIN_WAIT_2;
+                ninfo("TCP state: TCP_FIN_WAIT_2\n");
+              }
+            break;
+
+          case TCP_CLOSING:
+            conn->tcpstateflags = TCP_TIME_WAIT;
+            tcp_update_retrantimer(conn,
+                                   TCP_TIME_WAIT_TIMEOUT * HSEC_PER_SEC);
+            ninfo("TCP state: TCP_TIME_WAIT\n");
+            break;
+
+          case TCP_LAST_ACK:
+            conn->tcpstateflags = TCP_CLOSED;
+            ninfo("TCP_LAST_ACK TCP state: TCP_CLOSED\n");
+            tcp_callback(dev, conn, TCP_TXCLOSE);
+            return;
+
+          default:
+            break;
+        }
     }
-  else
-    {
-      tcp_send(dev, conn, TCP_ACK, tcpiplen);
-    }
+
+  tcp_send(dev, conn, TCP_ACK, tcpiplen);
 }
 
 /****************************************************************************
@@ -723,9 +881,9 @@ static void tcp_input(FAR struct net_driver_s *dev, uint8_t domain,
   FAR struct tcp_hdr_s *tcp;
   union ip_binding_u uaddr;
   unsigned int tcpiplen;
+  uint32_t result;
   uint32_t flags;
   uint16_t tmp16;
-  uint16_t result;
   int      len;
 
 #ifdef CONFIG_NET_STATISTICS
@@ -1329,6 +1487,17 @@ found:
             }
         }
 
+#ifdef CONFIG_NET_TCP_SELECTIVE_ACK
+      /* Merge the SACK option into the scoreboard, so that the send
+       * callbacks do not read the packet buffer.  Do it for every ACK,
+       * before the checks below that skip the rest: a duplicate ACK is what
+       * carries new SACK blocks, and without outstanding data the result
+       * of the last ACK must not stay.
+       */
+
+      tcp_parse_sack(conn, tcp);
+#endif
+
       if (lasttxunacked == 0)
         {
           goto skip_rtt;
@@ -1414,6 +1583,18 @@ found:
 
       flags |= TCP_ACKDATA;
 
+#ifdef CONFIG_NET_TCP_SELECTIVE_ACK
+      /* The ACK acknowledges new data: drop the scoreboard entries below
+       * it and leave loss recovery for this part of the data.
+       */
+
+      if (conn->tx_unacked < lasttxunacked)
+        {
+          tcp_sack_advance(conn, ackseq);
+          conn->highrxt = 0;
+        }
+#endif
+
       /* Check if no packet need to retransmission, clear timer. */
 
       if (conn->tx_unacked == 0 && (conn->tcpstateflags == TCP_SYN_SENT ||
@@ -1483,6 +1664,7 @@ skip_rtt:
           if (TCP_SEQ_LT(seq, rcvseq))
             {
               uint32_t trimlen = TCP_SEQ_SUB(rcvseq, seq);
+              bool dupfin = (tcp->flags & TCP_FIN) != 0;
 
               if (tcp_trim_head(dev, tcp, trimlen))
                 {
@@ -1490,6 +1672,21 @@ skip_rtt:
                    * E.g. a retransmit which was not necessary.
                    * E.g. a keep-alive segment.
                    */
+
+                  /* RFC793, Section 3.9, Page 73: when that duplicate is a
+                   * retransmitted FIN in TIME_WAIT it is trimmed away here
+                   * and never reaches the TCP_TIME_WAIT case, so restart
+                   * the 2*MSL timeout (the ACK is sent below), else the
+                   * connection is released while the peer is still
+                   * retransmitting its FIN.
+                   */
+
+                  if (dupfin && (conn->tcpstateflags & TCP_STATE_MASK) ==
+                      TCP_TIME_WAIT)
+                    {
+                      tcp_update_retrantimer(conn, TCP_TIME_WAIT_TIMEOUT *
+                                                   HSEC_PER_SEC);
+                    }
 
                   tcp_input_dropack(dev, conn, flags, tcpiplen);
                   return;
@@ -1528,17 +1725,21 @@ skip_rtt:
   if ((tcp->flags & TCP_ACK) != 0 &&
       (conn->tcpstateflags & TCP_STATE_MASK) != TCP_SYN_RCVD)
     {
-#ifdef CONFIG_NET_TCP_CC_NEWRENO
-      /* If the packet is ack, update the cc var. */
-
-      tcp_cc_recv_ack(conn, tcp, dev->d_len);
-#endif
       if (tcp_snd_wnd_update(conn, tcp))
         {
           /* Window updated, set the acknowledged flag. */
 
           flags |= TCP_ACKDATA;
         }
+
+#ifdef CONFIG_NET_TCP_CC_NEWRENO
+      /* If the packet is ack, update the cc var.  This comes after the
+       * window update: a duplicate ACK must not change the window, and
+       * tcp_cc_recv_ack() compares snd_wnd with snd_prev_wnd.
+       */
+
+      tcp_cc_recv_ack(conn, tcp, dev->d_len);
+#endif
     }
 
   /* Do different things depending on in what state the connection is. */
@@ -1863,10 +2064,18 @@ skip_rtt:
 
       case TCP_LAST_ACK:
         /* We can close this connection if the peer has acknowledged our
-         * FIN. This is indicated by the TCP_ACKDATA flag.
+         * FIN. Per RFC 793 p75: "The only thing that can arrive in this
+         * state is an acknowledgment of our FIN. If our FIN is now
+         * acknowledged, delete the TCB, enter the CLOSED state."
+         *
+         * We must check that tx_unacked == 0 (meaning the FIN has
+         * actually been acknowledged), not just that TCP_ACKDATA is set.
+         * A segment with an ACK that does not acknowledge the FIN
+         * (e.g., a FIN+ACK with an invalid ack number) must be ignored
+         * and the connection must remain in LAST-ACK state.
          */
 
-        if ((flags & TCP_ACKDATA) != 0)
+        if ((flags & TCP_ACKDATA) != 0 && conn->tx_unacked == 0)
           {
             conn->tcpstateflags = TCP_CLOSED;
             ninfo("TCP_LAST_ACK TCP state: TCP_CLOSED\n");
@@ -1909,6 +2118,33 @@ skip_rtt:
 
         if (dev->d_len > 0)
           {
+            /* Per RFC 793 and Linux tcp_rcv_state_process():
+             * If the connection was closed via close() (SHUT_DEAD),
+             * receiving new data after sending FIN is an error condition.
+             * Send RST to abort the connection, matching Linux behavior
+             * when RCV_SHUTDOWN is set.
+             *
+             * For shutdown(SHUT_WR) half-close, data is still accepted
+             * and processed normally (delayed ACK remains effective,
+             * consistent with Linux __tcp_ack_snd_check behavior).
+             */
+
+            if ((conn->shutdown & SHUT_DEAD) != 0)
+              {
+                nwarn("WARNING: Data received after close in FIN_WAIT_1\n");
+
+                /* The RST strips the peer of its ability to ever send us
+                 * a FIN (it moves a peer sitting in CLOSE_WAIT straight
+                 * to CLOSED).  Tear the local end down with it instead
+                 * of waiting for a FIN that can no longer arrive.
+                 */
+
+                conn->tcpstateflags = TCP_CLOSED;
+                tcp_callback(dev, conn, TCP_ABORT);
+                tcp_reset(dev, conn);
+                return;
+              }
+
             result = tcp_callback(dev, conn, TCP_NEWDATA);
             tcp_appsend(dev, conn, result);
             return;
@@ -1933,6 +2169,28 @@ skip_rtt:
 
         if (dev->d_len > 0)
           {
+            /* Same logic as FIN_WAIT_1 - reject data on closed sockets,
+             * accept on half-closed sockets.
+             */
+
+            if ((conn->shutdown & SHUT_DEAD) != 0)
+              {
+                nwarn("WARNING: Data received after close in FIN_WAIT_2\n");
+
+                /* The RST tells the peer the connection is gone, which also
+                 * strips its ability to ever send us a FIN (an RST moves a
+                 * peer sitting in CLOSE_WAIT straight to CLOSED).  Tear the
+                 * local end down with it instead of staying in FIN_WAIT_2
+                 * waiting for a FIN that can no longer arrive, which would
+                 * hold the port for the whole FIN_WAIT_2 timeout.
+                 */
+
+                conn->tcpstateflags = TCP_CLOSED;
+                tcp_callback(dev, conn, TCP_ABORT);
+                tcp_reset(dev, conn);
+                return;
+              }
+
             result = tcp_callback(dev, conn, TCP_NEWDATA);
             tcp_appsend(dev, conn, result);
             return;
@@ -1941,11 +2199,29 @@ skip_rtt:
         goto drop;
 
       case TCP_TIME_WAIT:
-        tcp_send(dev, conn, TCP_ACK, tcpiplen);
-        return;
+        /* RFC793, Section 3.9: Acknowledge a retransmitted FIN and restart
+         * the 2*MSL timeout.  Completely trimmed duplicate FINs are handled
+         * above; ignore other segments reaching this point.
+         */
+
+        if ((tcp->flags & TCP_FIN) != 0)
+          {
+            tcp_update_retrantimer(conn,
+                                   TCP_TIME_WAIT_TIMEOUT * HSEC_PER_SEC);
+            tcp_send(dev, conn, TCP_ACK, tcpiplen);
+            return;
+          }
+
+        goto drop;
 
       case TCP_CLOSING:
-        if ((flags & TCP_ACKDATA) != 0)
+        /* Derived from RFC793, Section 3.9, Page 75 Event Processing:
+         * leave CLOSING for TIME-WAIT only when our FIN is acknowledged
+         * (tx_unacked == 0), not merely on TCP_ACKDATA; a FIN/ACK not
+         * covering our FIN must be ignored, staying in CLOSING.
+         */
+
+        if ((flags & TCP_ACKDATA) != 0 && conn->tx_unacked == 0)
           {
             conn->tcpstateflags = TCP_TIME_WAIT;
             tcp_update_retrantimer(conn,

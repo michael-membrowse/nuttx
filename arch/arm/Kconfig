@@ -74,6 +74,13 @@ config ARM_TOOLCHAIN_GHS
 
 endchoice # ARM Toolchain Selection
 
+config ARM_DECODEFIQ
+	bool
+	default n
+	---help---
+		Select this option if your platform supports the function
+		arm_decodefiq().
+
 choice
 	prompt "ARM MCU selection"
 	default ARCH_CHIP_STM32F1
@@ -195,6 +202,30 @@ config ARCH_CHIP_GD32F4
 	---help---
 		GD32MCU GD32 architectures (ARM Cortex-M4).
 
+config ARCH_CHIP_GD32H7
+	bool "GigaDevice GD32H7"
+	select ARCH_CORTEXM7
+	select ARCH_HAVE_DPFPU
+	select ARCH_HAVE_MPU
+	select ARCH_HAVE_HEAPCHECK
+	select ARCH_HAVE_RTC_SUBSECONDS if RTC
+	select ARCH_HAVE_TICKLESS
+	select ARM_HAVE_DSP
+	select ARM_HAVE_MPU_UNIFIED
+	select ARMV7M_HAVE_ICACHE
+	select ARMV7M_HAVE_DCACHE
+	select ARMV7M_HAVE_ITCM
+	select ARMV7M_HAVE_DTCM
+	select ARMV7M_HAVE_STACKCHECK
+	select ARM_MPU
+	---help---
+		GigaDevice GD32H7 MCUs (ARM Cortex-M7): the GD32H73x/75x line
+		(GD32H737, GD32H757, GD32H759, GD32H75E) and the GD32H77x/78x line
+		(GD32H779, GD32H789).
+
+		The MPU is always used: its background region keeps the
+		Cortex-M7 from reading the external memory space speculatively.
+
 config ARCH_CHIP_GD32W51X
 	bool "GigaDevice GD32W51x"
 	select ARCH_CORTEXM33
@@ -224,7 +255,7 @@ config ARCH_CHIP_IMX6
 	bool "NXP/Freescale iMX.6"
 	select ARCH_CORTEXA9
 	select ARM_THUMB
-	select ARMV7A_HAVE_L2CC_PL310
+	select ARM_HAVE_L2CC_PL310
 	select ARM_HAVE_NEON
 	select ARCH_HAVE_TRUSTZONE
 	select ARCH_HAVE_LOWVECTORS
@@ -236,17 +267,15 @@ config ARCH_CHIP_IMX6
 		Freescale iMX.6 architectures (Cortex-A9)
 
 config ARCH_CHIP_IMX9_CORTEX_M
-	bool "NXP iMX.9 Cortex-M7"
-	select ARCH_CORTEXM7
+	bool "NXP iMX.9 Cortex-M"
 	select ARCH_HAVE_MPU
 	select ARCH_HAVE_RAMFUNCS
 	select ARCH_HAVE_TICKLESS
 	select ARCH_HAVE_I2CRESET
 	select ARCH_HAVE_SPI_CS_CONTROL
 	select ARM_HAVE_MPU_UNIFIED
-	select ARMV7M_HAVE_STACKCHECK
 	---help---
-		iMX.9 architectures (Cortex-M7)
+		iMX.9 architectures (Cortex-M7 and Cortex-M33)
 
 config ARCH_CHIP_IMXRT
 	bool "NXP/Freescale iMX.RT"
@@ -879,8 +908,7 @@ config ARCH_CHIP_TMS570
 	select ENDIAN_BIG
 	select ARCH_HAVE_LOWVECTORS
 	select ARCH_HAVE_RAMFUNCS
-	select ARMV7R_MEMINIT
-	select ARMV7R_HAVE_DECODEFIQ
+	select ARCH_HAVE_HIPRI_INTERRUPT
 	---help---
 		TI TMS570 family
 
@@ -896,8 +924,7 @@ config ARCH_CHIP_RM57
 	bool "TI Hercules RM57"
 	select ARCH_HAVE_LOWVECTORS
 	select ARCH_HAVE_FETCHADD
-	select ARMV7R_MEMINIT
-	select ARMV7R_HAVE_DECODEFIQ
+	select ARCH_HAVE_HIPRI_INTERRUPT
 	---help---
 		TI Hercules RM57 family (ARM Cortex-R5F)
 
@@ -1241,8 +1268,9 @@ config ARCH_ARMV7A
 	select ARCH_HAVE_FORK if BUILD_KERNEL && ARCH_ADDRENV
 	select ARCH_HAVE_CPUINFO
 	select ARCH_HAVE_DEBUG
-	select ARCH_HAVE_PERF_EVENTS
+	select ARCH_HAVE_PERF_EVENTS_USER_ACCESS
 	select ARM_HAVE_WFE_SEV
+	select ARM_DECODEFIQ if ARCH_TRUSTZONE_SECURE || ARCH_HIPRI_INTERRUPT
 
 config ARCH_CORTEXA5
 	bool
@@ -1429,6 +1457,7 @@ config ARCH_ARMV8R
 	select ALARM_ARCH
 	select ARM_HAVE_WFE_SEV
 	select ARCH_HAVE_DEBUG
+	select ARM_HAVE_EL2
 
 config ARM_GIC_VERSION
 	int "GIC version"
@@ -1478,6 +1507,7 @@ config ARCH_CHIP
 	default "efr32"		if ARCH_CHIP_EFR32
 	default "eoss3"		if ARCH_CHIP_EOSS3
 	default "gd32f4"	if ARCH_CHIP_GD32F4
+	default "gd32h7"	if ARCH_CHIP_GD32H7
 	default "gd32w51x"	if ARCH_CHIP_GD32W51X
 	default "imx1"		if ARCH_CHIP_IMX1
 	default "imx6"		if ARCH_CHIP_IMX6
@@ -1560,6 +1590,7 @@ default "rtl8730e"	if ARCH_CHIP_RTL8730E
 config ARM_THUMB
 	bool "Thumb Mode"
 	default n
+	select ARCH_HAVE_JUMP_LABEL
 
 config ARM_HAVE_PSCI
 	bool "ARM PSCI (Power State Coordination Interface) Support"
@@ -1946,6 +1977,222 @@ config ARM_HAVE_PTM
 		Selected by the configuration tool if the architecture supports the
 		per-processor Private Timers (PTMs)
 
+config ARM_DCACHE_WRITETHROUGH
+	bool "Enable DCACHE Write-Through for __start or arm_m"
+	default n
+
+config ARM_GIC_EOIMODE
+	bool "Enable GIC EOImode"
+	default n
+	---help---
+		Enable GICC_CTLR.EOImode, this will separates the priority drop and interrupt
+		deactivation operations.
+
+config ARM_GIC_SPI_EDGE
+	bool "Configure all SPIs as edge-triggered"
+	default n
+	---help---
+		Configure all SPIs (Shared Peripheral Interrupts) as
+		edge-triggered by default.
+
+config ARM_GICV2_LEGACY_IRQ
+	string "Legacy IRQ bases list for PCI domains"
+	default "35"
+	depends on PCI && ARM_HAVE_GICv2
+	---help---
+		Colon separated list of legacy IRQ bases for PCI domains.
+		Default value "35" is for QEMU arm/virt. Use -1 if a domain
+		doesn't need legacy IRQ.
+
+config ARM_HAVE_GTM
+	bool
+	default n
+	---help---
+		Selected by the configuration tool if the architecture supports the
+		Global Timer (GTM)
+
+config ARM_HAVE_L2CC
+	bool
+	default n
+	---help---
+		Selected by the configuration tool if the architecture supports any
+		kind of L2 cache.
+
+config ARM_HAVE_L2CC_PL310
+	bool
+	default n
+	select ARM_HAVE_L2CC
+	---help---
+		Set by architecture-specific code if the hardware supports a PL310
+		r3p2 L2 cache (only version r3p2 is supported).
+
+if ARM_HAVE_L2CC
+
+menu "L2 Cache Configuration"
+
+config ARM_L2CC_PL310
+	bool "ARMv7-A L2CC P310 Support"
+	default n
+	depends on ARM_HAVE_L2CC_PL310
+	select ARCH_L2CACHE
+	---help---
+		Enable the 2 Cache Controller (L2CC) is based on the L2CC-PL310 ARM
+		multi-way cache macrocell, version r3p2.  The addition of an on-chip
+		secondary cache, also referred to as a Level 2 or L2 cache, is a
+		method of improving the system performance when significant memory
+		traffic is generated by the processor.
+
+if ARCH_L2CACHE
+if ARM_L2CC_PL310
+
+config PL310_LOCKDOWN_BY_MASTER
+	bool "PL310 Lockdown by Master"
+	default n
+
+config PL310_LOCKDOWN_BY_LINE
+	bool "PL310 Lockdown by Line"
+	default n
+
+config PL310_ADDRESS_FILTERING
+	bool "PL310 Address Filtering by Line"
+	default n
+
+config PL310_TRCR
+	bool "PL310 TRCR set by usr"
+	default n
+
+if PL310_TRCR
+config PL310_TRCR_TSETLAT
+	int "PL310 TRCR setup latency"
+	default 1
+
+config PL310_TRCR_TRDLAT
+	int "PL310 TRCR read access latency"
+	default 1
+
+config PL310_TRCR_TWRLAT
+	int "PL310 TRCR write access latency"
+	default 1
+endif # PL310_TRCR
+
+config PL310_DRCR
+	bool "PL310 DRCR set by usr"
+	default n
+
+if PL310_DRCR
+config PL310_DRCR_DSETLAT
+	int "PL310 DRCR setup latency"
+	default 1
+
+config PL310_DRCR_DRDLAT
+	int "PL310 DRCR read access latency"
+	default 1
+
+config PL310_DRCR_DWRLAT
+	int "PL310 DRCR write access latency"
+	default 1
+endif # PL310_DRCR
+endif # ARM_L2CC_PL310
+
+choice
+	prompt "L2 Cache Associativity"
+	default ARM_ASSOCIATIVITY_8WAY
+	depends on ARCH_L2CACHE
+	---help---
+		This choice specifies the associativity of L2 cache in terms of the
+		number of ways.  This value could be obtained by querying cache
+		configuration registers.  However, by defining a configuration
+		setting instead, we can avoid using RAM memory to hold information
+		about properties of the memory.
+
+config ARM_ASSOCIATIVITY_8WAY
+	bool "8-Way Associativity"
+
+config ARM_ASSOCIATIVITY_16WAY
+	bool "16-Way Associativity"
+
+endchoice # L2 Cache Associativity
+
+choice
+	prompt "L2 Cache Way Size"
+	default ARM_WAYSIZE_16KB
+	depends on ARCH_L2CACHE
+	---help---
+		This choice specifies size of each way. This value can be obtained
+		by querying cache configuration registers.  However, by defining a
+		configuration setting instead, we can avoid using RAM memory to hold
+		information
+
+config ARM_WAYSIZE_16KB
+	bool "16 KiB"
+
+config ARM_WAYSIZE_32KB
+	bool "32 KiB"
+
+config ARM_WAYSIZE_64KB
+	bool "64 KiB"
+
+config ARM_WAYSIZE_128KB
+	bool "128 KiB"
+
+config ARM_WAYSIZE_256KB
+	bool "256 KiB"
+
+config ARM_WAYSIZE_512KB
+	bool "512 KiB"
+
+endchoice # L2 Cache Associativity
+endif # ARCH_L2CACHE
+endmenu # L2 Cache Configuration
+endif # ARM_HAVE_L2CC
+
+config ARM_ALIGNMENT_TRAP
+	bool "Enable Alignment Check at __start"
+	default n
+
+config ARM_CACHE_ROUND_ROBIN
+	bool "Enable Cache Round Robin Replacement Policy at __start"
+	default n
+
+config ARM_DCACHE_DISABLE
+	bool "Disable DCACHE at __start"
+	default n
+
+config ARM_ICACHE_DISABLE
+	bool "Disable ICACHE at __start"
+	default n
+
+config ARM_SCTLR_CCP15BEN
+	bool "Enable CP15 Barrier at __start"
+	default y
+
+config ARM_BACKGROUND_REGION
+	bool "Enable MPU Background region at __start"
+	default y
+
+config ARM_DIV0_FAULT
+	bool "Enable DIV0 Fault at __start"
+	default n
+
+config ARM_FAST_INTERRUPT
+	bool "Enable Fast Interrupts at __start"
+	default n
+
+config ARM_IMPL_VECTORS
+	bool "Enable Interrupt Vector at __start"
+	default n
+
+config ARM_NONMASKABLE_FIQ
+	bool "Enable Non-maskable FIQ Support at __start"
+	default n
+
+config ARM_HAVE_EL2
+	bool
+	default n
+	---help---
+		Selected by the configuration tool if the architecture supports
+		the ARM Exception Level 2 (EL2) execution mode.
+
 if ARCH_ARM_M
 source "arch/arm/src/arm_m/Kconfig"
 endif
@@ -1999,6 +2246,9 @@ source "arch/arm/src/eoss3/Kconfig"
 endif
 if ARCH_CHIP_GD32F4
 source "arch/arm/src/gd32f4/Kconfig"
+endif
+if ARCH_CHIP_GD32H7
+source "arch/arm/src/gd32h7/Kconfig"
 endif
 if ARCH_CHIP_GD32W51X
 source "arch/arm/src/gd32w51x/Kconfig"

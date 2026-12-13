@@ -98,7 +98,6 @@ static const struct file_operations g_touch_fops =
   touch_write,    /* write */
   NULL,           /* seek */
   touch_ioctl,    /* ioctl */
-  NULL,           /* mmap */
   NULL,           /* truncate */
   touch_poll      /* poll */
 };
@@ -296,6 +295,19 @@ static int touch_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
                   upper->grab = NULL;
                 }
             }
+        }
+        break;
+      case TSIOC_GETMAXPOINTS:
+        {
+          if (arg == 0)
+            {
+              ret = -EINVAL;
+              break;
+            }
+
+          FAR uint8_t *ptr = (FAR uint8_t *)((uintptr_t)arg);
+
+          *ptr = lower->maxpoint;
         }
         break;
       default:

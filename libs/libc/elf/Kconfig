@@ -101,6 +101,15 @@ config LIBC_ELF_SYMBOL_CACHECOUNT
 		This is an cache that is used to store elf symbol table to
 		reduce access fs. Default: 256
 
+config LIBC_ELF_SECTION_ALIGNMENT
+	int "ELF SECTIONS alignment"
+	default 8 if ARCH_64BIT
+	default 4
+	---help---
+		This setting determines the alignment of sections in memory.
+		For 64-bit architectures, the default alignment is 8 bytes.
+		For other architectures, the default alignment is 4 bytes.
+
 if LIBC_ELF_HAVE_SYMTAB
 
 config LIBC_ELF_SYMTAB_ARRAY
@@ -126,6 +135,16 @@ config LIBC_ELF_LOADTO_LMA
 		Load all section to LMA not VMA, so the startup code(e.g. start.S) need
 		relocate .data section to the final address(VMA) and zero .bss section
 		by self.
+
+config LIBC_ELF_GOT
+	bool "Find the GOT when loading an ELF module"
+	default y
+	---help---
+		Look for the .got section while loading an ELF module.  The loader
+		then adjusts its entries and may leave the read-only part of the
+		object where the file system holds it.  Disable this when the
+		modules never carry a GOT, for example compressed objects that
+		cannot be kept in place, to avoid that work.
 
 config LIBC_ELF_EXIDX_SECTNAME
 	string "ELF Section Name for Exception Index"

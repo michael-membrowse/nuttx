@@ -34,10 +34,10 @@
 
 #ifdef CONFIG_SMP
 
-#  define PM_SMP_ALL_CPUS        ((1 << CONFIG_SMP_NCPUS) - 1)
-#  define PM_SMP_CPU_DOMAIN(cpu) (CONFIG_PM_NDOMAINS - CONFIG_SMP_NCPUS + (cpu))
+#  define PM_SMP_ALL_CPUS        ((1 << CPU_SETSIZE) - 1)
+#  define PM_SMP_CPU_DOMAIN(cpu) (CONFIG_PM_NDOMAINS - CPU_SETSIZE + (cpu))
 
-static_assert(CONFIG_PM_NDOMAINS >= (CONFIG_SMP_NCPUS + 1),
+static_assert(CONFIG_PM_NDOMAINS >= (CPU_SETSIZE + 1),
               "No enough domain for PM SMP to occupy");
 
 /****************************************************************************
@@ -49,14 +49,14 @@ struct pm_idle_s
   spinlock_t lock;
   cpu_set_t running;
   cpu_set_t firstdone;
-  struct smp_call_data_s smp_call_data;
+  struct cpu_call_data_s cpu_call_data;
 };
 
 /****************************************************************************
  * Private Function Prototypes
  ****************************************************************************/
 
-static int pm_idle_smp_call_cb(FAR void *arg);
+static int pm_idle_cpu_call_cb(FAR void *arg);
 
 /****************************************************************************
  * Private Data
@@ -67,14 +67,14 @@ static struct pm_idle_s g_pm_idle =
   SP_UNLOCKED,
   PM_SMP_ALL_CPUS,
   0,
-  SMP_CALL_INITIALIZER(pm_idle_smp_call_cb, NULL),
+  CPU_CALL_INITIALIZER(pm_idle_cpu_call_cb, NULL),
 };
 
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
 
-static int pm_idle_smp_call_cb(FAR void *arg)
+static int pm_idle_cpu_call_cb(FAR void *arg)
 {
   return 0;
 }
@@ -102,7 +102,7 @@ static bool pm_idle_checkstate(int cpu)
   int i;
 
   CPU_ZERO(&cpus);
-  for (i = 0; i < CONFIG_SMP_NCPUS; i++)
+  for (i = 0; i < CPU_SETSIZE; i++)
     {
       if (i == cpu)
         {
@@ -119,7 +119,7 @@ static bool pm_idle_checkstate(int cpu)
 
   if (CPU_COUNT(&cpus) > 0)
     {
-      nxsched_smp_call_async(cpus, &g_pm_idle.smp_call_data);
+      nxsched_cpu_call_async(cpus, &g_pm_idle.cpu_call_data);
       return false;
     }
 
@@ -249,8 +249,8 @@ void pm_idle(pm_idle_handler_t handler)
 #if CONFIG_PM_SMP_LAST_CPU_INDEX >= 0
   if (last && cpu != CONFIG_PM_SMP_LAST_CPU_INDEX)
     {
-      nxsched_smp_call_single_async(CONFIG_PM_SMP_LAST_CPU_INDEX,
-                                    &g_pm_idle.smp_call_data);
+      nxsched_cpu_call_single_async(CONFIG_PM_SMP_LAST_CPU_INDEX,
+                                    &g_pm_idle.cpu_call_data);
       last = false;
     }
 #endif

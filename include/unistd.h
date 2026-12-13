@@ -99,7 +99,9 @@
 #  define _POSIX_SEMAPHORES -1
 #endif
 
-#ifdef CONFIG_FS_SHMFS
+/* shm_open() objects are shared through the shmfs mmap() */
+
+#if defined(CONFIG_FS_SHMFS) && defined(CONFIG_FS_FILEMAP)
 #  define _POSIX_SHARED_MEMORY_OBJECTS _POSIX_VERSION
 #else
 #  define _POSIX_SHARED_MEMORY_OBJECTS -1
@@ -196,6 +198,10 @@
 
 #define _XOPEN_UNIX 1
 #define _XOPEN_VERSION 700L
+
+/* Flags for posix_close() */
+
+#define POSIX_CLOSE_RESTART 1
 
 /* Constants used with POSIX pathconf().  pathconf() will return -1 and set
  * errno to ENOSYS for most of these.
@@ -477,6 +483,7 @@ int     daemon(int nochdir, int noclose);
 /* File descriptor operations */
 
 int     close(int fd);
+int     posix_close(int fd, int flag);
 int     dup(int fd);
 int     dup2(int fd1, int fd2);
 int     dup3(int fd1, int fd2, int flags);

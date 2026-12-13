@@ -46,6 +46,7 @@
 #include <netpacket/packet.h>
 #include <nuttx/debug.h>
 #include <nuttx/kmalloc.h>
+#include <nuttx/mm/iob.h>
 #include <nuttx/mutex.h>
 #include <nuttx/net/can.h>
 #include <nuttx/net/ip.h>
@@ -192,6 +193,85 @@ const struct sock_intf_s g_can_raw_sockif =
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+#ifndef CONFIG_NET_CAN_WRITE_BUFFERS
+/****************************************************************************
+ * Name: can_raw_validate_frame
+ *
+ * Description:
+ *   Validate payload length field of a Classic CAN or CAN FD frame.
+ *
+ ****************************************************************************/
+
+static int can_raw_validate_frame(FAR const void *frame, size_t total_len)
+{
+  if (frame == NULL)
+    {
+      return -EINVAL;
+    }
+
+#ifdef CONFIG_NET_CAN_CANFD
+  if (total_len == CANFD_MTU)
+    {
+      FAR const struct canfd_frame *fdframe =
+        (FAR const struct canfd_frame *)frame;
+
+      return fdframe->len <= CANFD_MAX_DLEN ? OK : -EINVAL;
+    }
+#endif
+
+  if (total_len == CAN_MTU)
+    {
+      FAR const struct can_frame *cframe =
+        (FAR const struct can_frame *)frame;
+
+      return cframe->can_dlc <= CAN_MAX_DLEN ? OK : -EINVAL;
+    }
+
+  return -EINVAL;
+}
+#else
+/****************************************************************************
+ * Name: can_raw_validate_iob
+ *
+ * Description:
+ *   Validate payload length field of a Classic CAN or CAN FD frame in IOB.
+ *
+ ****************************************************************************/
+
+static int can_raw_validate_iob(FAR const struct iob_s *iob,
+                                size_t total_len)
+{
+  size_t offset = sizeof(canid_t);
+
+  while (iob != NULL && offset >= iob->io_len)
+    {
+      offset -= iob->io_len;
+      iob = iob->io_flink;
+    }
+
+  if (iob == NULL)
+    {
+      return -EINVAL;
+    }
+
+#ifdef CONFIG_NET_CAN_CANFD
+  if (total_len == CANFD_MTU)
+    {
+      return iob->io_data[iob->io_offset + offset] <= CANFD_MAX_DLEN ?
+             OK : -EINVAL;
+    }
+#endif
+
+  if (total_len == CAN_MTU)
+    {
+      return iob->io_data[iob->io_offset + offset] <= CAN_MAX_DLEN ?
+             OK : -EINVAL;
+    }
+
+  return -EINVAL;
+}
+#endif
 
 /****************************************************************************
  * Name: can_recv_filter
@@ -884,27 +964,40 @@ static uint32_t psock_send_eventhandler(FAR struct net_driver_s *dev,
 
       else
         {
-          /* Copy the packet data into the device packet buffer and send it */
+          /* Copy the packet data into the device packet buffer and send it.
+           * Only the frame counts against the packet size: the cmsg data
+           * (the TX deadline) rides after it, and with it a CAN FD frame
+           * would exceed NET_CAN_PKTSIZE.
+           */
 
           int ret;
 
-          ret = devif_send(dev, pstate->snd_buffer,
-                           pstate->snd_buflen + pstate->pr_msglen, 0);
-          dev->d_len = dev->d_sndlen - pstate->pr_msglen;
+          ret = devif_send(dev, pstate->snd_buffer, pstate->snd_buflen, 0);
           if (ret <= 0)
             {
               pstate->snd_sent = ret;
               goto end_wait;
             }
 
-          dev->d_iob->io_conn = &pstate->snd_conn->sconn;
-
-          pstate->snd_sent = pstate->snd_buflen;
           if (pstate->pr_msglen > 0) /* concat cmsg data after packet */
             {
-              memcpy(dev->d_buf + pstate->snd_buflen, pstate->pr_msgbuf,
-                     pstate->pr_msglen);
+              ret = iob_trycopyin(dev->d_iob, pstate->pr_msgbuf,
+                                  pstate->pr_msglen, pstate->snd_buflen,
+                                  false);
+              if (ret != pstate->pr_msglen)
+                {
+                  netdev_iob_release(dev);
+                  dev->d_sndlen = 0;
+                  pstate->snd_sent = -ENOMEM;
+                  goto end_wait;
+                }
+
+              dev->d_sndlen += pstate->pr_msglen;
             }
+
+          dev->d_iob->io_conn = &pstate->snd_conn->sconn;
+          dev->d_len = pstate->snd_buflen;
+          pstate->snd_sent = pstate->snd_buflen;
         }
 
 end_wait:
@@ -1037,6 +1130,14 @@ static ssize_t can_raw_sendmsg(FAR struct socket *psock,
         }
     }
 
+  ret = can_raw_validate_frame(msg->msg_iovlen == 1 ?
+                               msg->msg_iov[0].iov_base : buf,
+                               total_len);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
   /* Perform the send operation */
 
   /* Initialize the state structure. This is done with the network locked
@@ -1080,7 +1181,7 @@ static ssize_t can_raw_sendmsg(FAR struct socket *psock,
 
       /* Notify the device driver that new TX data is available. */
 
-      netdev_txnotify_dev(dev, CAN_POLL);
+      netdev_txnotify(dev, CAN_POLL);
 
       /* Wait for the send to complete or an error to occur.
        * conn_dev_sem_timedwait will also terminate if a signal is received.
@@ -1247,7 +1348,7 @@ static uint32_t psock_send_eventhandler(FAR struct net_driver_s *dev,
 
           /* Notify the device driver that new TX data is available. */
 
-          netdev_txnotify_dev(dev, CAN_POLL);
+          netdev_txnotify(dev, CAN_POLL);
         }
       else
         {
@@ -1464,6 +1565,12 @@ static ssize_t can_raw_sendmsg(FAR struct socket *psock,
       goto errout_with_wrb;
     }
 
+  ret = can_raw_validate_iob(wb_iob, total_len);
+  if (ret < 0)
+    {
+      goto errout_with_wrb;
+    }
+
   /* Check if the write queue is empty */
 
   empty = (iob_get_queue_entry_count(&conn->write_q) == 0);
@@ -1517,7 +1624,7 @@ static ssize_t can_raw_sendmsg(FAR struct socket *psock,
 
       /* Notify the device driver that new TX data is available. */
 
-      netdev_txnotify_dev(dev, CAN_POLL);
+      netdev_txnotify(dev, CAN_POLL);
     }
 
   /* unlock */

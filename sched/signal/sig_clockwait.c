@@ -38,6 +38,7 @@
 
 #include <nuttx/irq.h>
 #include <nuttx/arch.h>
+#include <nuttx/clock.h>
 #include <nuttx/wdog.h>
 #include <nuttx/signal.h>
 #include <nuttx/cancelpt.h>
@@ -46,6 +47,7 @@
 #include "sched/sched.h"
 #include "signal/signal.h"
 #include "clock/clock.h"
+#include "task/task.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -203,7 +205,8 @@ int nxsig_clockwait(int clockid, int flags,
   bool own_unbinfo = false;
 #endif
 
-  if (rqtp && !clock_timespec_validate(rqtp))
+  if (rqtp && (!clock_timespec_validate(rqtp) ||
+               rqtp->tv_sec >= TICK2SEC(WDOG_MAX_DELAY)))
     {
       ret = -EINVAL;
     }
@@ -220,7 +223,7 @@ int nxsig_clockwait(int clockid, int flags,
    *    openbsd-compat/bsd-misc.c#L243
    */
 
-  else if (rqtp && rqtp->tv_sec == 0 && rqtp->tv_nsec == 0)
+  else if (rqtp && clock_timespec_iszero(rqtp))
     {
       sched_yield();
       ret = -EAGAIN;
@@ -246,6 +249,16 @@ int nxsig_clockwait(int clockid, int flags,
     {
       iflags = enter_critical_section();
       rtcb = this_task();
+
+      /* A thread that the end of its process canceled in a system call
+       * does not start the wait (nxnotify_kcancel()).
+       */
+
+      if (nxtask_kcanceled(rtcb))
+        {
+          leave_critical_section(iflags);
+          return -ECANCELED;
+        }
 
 #ifndef CONFIG_DISABLE_ALL_SIGNALS
       /* If the caller did not install its own sigunbinfo (only

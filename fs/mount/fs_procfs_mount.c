@@ -123,11 +123,6 @@ static int     mount_close(FAR struct file *filep);
 static ssize_t mount_read(FAR struct file *filep, FAR char *buffer,
                           size_t buflen);
 
-static int     mount_dup(FAR const struct file *oldp,
-                         FAR struct file *newp);
-
-static int     mount_stat(FAR const char *relpath, FAR struct stat *buf);
-
 /****************************************************************************
  * Public Data
  ****************************************************************************/
@@ -142,16 +137,6 @@ const struct procfs_operations g_mount_operations =
   mount_open,          /* open */
   mount_close,         /* close */
   mount_read,          /* read */
-  NULL,                /* write */
-  NULL,                /* poll */
-  mount_dup,           /* dup */
-
-  NULL,                /* opendir */
-  NULL,                /* closedir */
-  NULL,                /* readdir */
-  NULL,                /* rewinddir */
-
-  mount_stat           /* stat */
 };
 
 /****************************************************************************
@@ -551,64 +536,6 @@ static ssize_t mount_read(FAR struct file *filep, FAR char *buffer,
 
   return ret;
 }
-
-/****************************************************************************
- * Name: mount_dup
- *
- * Description:
- *   Duplicate open file data in the new file structure.
- *
- ****************************************************************************/
-
-static int mount_dup(FAR const struct file *oldp, FAR struct file *newp)
-{
-  FAR struct mount_file_s *oldfile;
-  FAR struct mount_file_s *newfile;
-
-  finfo("Dup %p->%p\n", oldp, newp);
-
-  /* Recover our private data from the old struct file instance */
-
-  oldfile = (FAR struct mount_file_s *)oldp->f_priv;
-  DEBUGASSERT(oldfile);
-
-  /* Allocate a new container to hold the task and node selection */
-
-  newfile = (FAR struct mount_file_s *)
-    fs_heap_malloc(sizeof(struct mount_file_s));
-  if (!newfile)
-    {
-      ferr("ERROR: Failed to allocate file container\n");
-      return -ENOMEM;
-    }
-
-  /* The copy the file information from the old container to the new */
-
-  memcpy(newfile, oldfile, sizeof(struct mount_file_s));
-
-  /* Save the new container in the new file structure */
-
-  newp->f_priv = (FAR void *)newfile;
-  return OK;
-}
-
-/****************************************************************************
- * Name: mount_stat
- *
- * Description: Return information about a file or directory
- *
- ****************************************************************************/
-
-static int mount_stat(FAR const char *relpath, FAR struct stat *buf)
-{
-  memset(buf, 0, sizeof(struct stat));
-  buf->st_mode = S_IFREG | S_IROTH | S_IRGRP | S_IRUSR;
-  return OK;
-}
-
-/****************************************************************************
- * Public Functions
- ****************************************************************************/
 
 #endif /* !CONFIG_FS_PROCFS_EXCLUDE_MOUNT || \
         * !CONFIG_FS_PROCFS_EXCLUDE_BLOCKS || \

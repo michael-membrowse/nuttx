@@ -23,13 +23,38 @@ Supported Features
 * Idle by stopping the core until an interrupt
 * The CPU cache, turned on during start-up
 * The size of the SDRAM (32 MiB or 64 MiB), probed during start-up
+* GPIO ports A to L: pin function, direction and value, and a handler per
+  pin on the three GPIO interrupts. A pin interrupts on a level or on each
+  change
+* The I2C controller as a polled master (``CONFIG_PP502X_I2C``), with these
+  limits:
+
+  * every transfer ends with a stop, so there is no repeated start and
+    ``I2C_M_NOSTOP`` is not honoured;
+  * a write, with the ``I2C_M_NOSTART`` messages that continue it, holds at
+    most four bytes;
+  * a read is split into transfers of four bytes with a stop between them,
+    which reads correctly from a device whose register address advances
+    across a stop;
+  * the frequency of a message is not used: the driver sets the bus clock
+    divider to ``CONFIG_PP502X_I2C_CLKDIV``, by default the value that the
+    boot code of the iPod Video leaves;
+  * zero-length messages and 10-bit addresses are refused.
+
+  A transfer that the slave does not acknowledge returns ``-ENXIO``. A
+  controller that stays busy for a second is reset and the transfer returns
+  ``-ETIMEDOUT``. On the iPod Video the first transfer after that reset
+  returns ``-ENXIO`` and the next one succeeds, so the caller repeats it.
+  The cause is not known.
 
 Not Supported
 =============
 
-GPIO, I2C, DMA, I2S, the ATA controller, USB, the click wheel interface, the
-power management unit, the piezo speaker and the display have no driver. The
-register maps of the blocks that the port does not use are not defined.
+DMA, I2S, the ATA controller, USB, the click wheel interface, the
+power management unit, the piezo speaker and the LCD interface have no driver.
+The register maps of the blocks that the port does not use are not defined.
+The iPod Video does not use the LCD interface: its panel is behind a Broadcom
+BCM2722 video co-processor, which the LCD driver of the board drives.
 
 The common ARM7TDMI code selects ``CONFIG_ARCH_DCACHE`` and
 ``CONFIG_ARCH_ICACHE``. Their operations in ``arm_cache.S`` use CP15

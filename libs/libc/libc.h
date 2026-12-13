@@ -316,16 +316,18 @@ bool lib_isbasedigit(int ch, int base, FAR int *value);
 
 int lib_checkbase(int base, FAR const char **pptr);
 
+#ifdef CONFIG_LIBC_DLFCN
+/* Defined in lib_dlerror.c */
+
+int lib_dlseterror(int errcode);
+#endif
+
 /* Defined in lib_parsehostfile.c */
 
 #ifdef CONFIG_NETDB_HOSTFILE
 struct hostent;
 ssize_t lib_parse_hostfile(FAR FILE *stream, FAR struct hostent *host,
                            FAR char *buf, size_t buflen);
-#endif
-
-#ifndef CONFIG_DISABLE_ENVIRON
-int lib_restoredir(void);
 #endif
 
 /* Defined in tls/tls_getinfo.c.  tls/tls_emutls.c sets them, and exit(),
@@ -336,16 +338,6 @@ int lib_restoredir(void);
 extern CODE void (*g_tls_emutls_destruct)(void);
 extern CODE void (*g_tls_emutls_release)(FAR const void *start,
                                          size_t size);
-#endif
-
-/* Defined in lib_cxx_initialize.c */
-
-#ifdef CONFIG_HAVE_CXXINITIALIZE
-void lib_cxx_initialize(void);
-#else
-static inline void lib_cxx_initialize(void)
-{
-}
 #endif
 
 #if defined(__cplusplus)

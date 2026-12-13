@@ -770,6 +770,12 @@ static int imxrt_transmit(struct imxrt_driver_s *priv)
   else /* CAN FD frame */
     {
       struct canfd_frame *frame = (struct canfd_frame *)priv->dev.d_buf;
+      uint8_t len = frame->len;
+
+      if (len > CANFD_MAX_DLEN)
+        {
+          len = CANFD_MAX_DLEN;
+        }
 
       cs.edl = 1; /* CAN FD Frame */
 
@@ -786,11 +792,11 @@ static int imxrt_transmit(struct imxrt_driver_s *priv)
       cs.rtr = frame->can_id & FLAGRTR ? 1 : 0;
       cs.brs = frame->flags & CANFD_BRS ? 1 : 0;
 
-      cs.dlc = g_len_to_can_dlc[frame->len];
+      cs.dlc = g_len_to_can_dlc[len];
 
       frame_data_word = (uint32_t *)&frame->data[0];
 
-      for (i = 0; i < (frame->len + 4 - 1) / 4; i++)
+      for (i = 0; i < (len + 4 - 1) / 4; i++)
         {
           mb->data[i].w00 = __builtin_bswap32(frame_data_word[i]);
         }
@@ -1851,6 +1857,7 @@ static int imxrt_initialize(struct imxrt_driver_s *priv)
 {
   uint32_t regval;
   uint32_t i;
+  uint32_t tdcoff;
 
   /* initialize CAN device */
 
@@ -1922,9 +1929,24 @@ static int imxrt_initialize(struct imxrt_driver_s *priv)
 
       regval  = getreg32(priv->base + IMXRT_CAN_FDCTRL_OFFSET);
 
+      /* Transceiver delay compensation checks each transmitted data bit
+       * at the measured loop delay plus TDCOFF. Put that check at the
+       * data phase sample point, as NXP's SDK does, capped at the
+       * field's 31 clocks. A fixed 5 clocks sat one clock from offsets
+       * that fail nearly every frame.
+       */
+
+      tdcoff = (priv->data_timing.presdiv + 1) *
+               (priv->data_timing.propseg + priv->data_timing.pseg1 + 2);
+      if (tdcoff > 31)
+        {
+          tdcoff = 31;
+        }
+
+      regval &= ~CAN_FDCTRL_TDCOFF_MASK;
       regval |= CAN_FDCTRL_FDRATE |     /* Enable bit rate switch in data phase of frame */
                 CAN_FDCTRL_TDCEN |      /* Enable transceiver delay compensation */
-                CAN_FDCTRL_TDCOFF(5) |  /* Setup 5 cycles for data phase sampling delay */
+                CAN_FDCTRL_TDCOFF(tdcoff) |
                 CAN_FDCTRL_MSBSR0(3) |  /* Setup 64 bytes per MB 0-6 */
                 CAN_FDCTRL_MSBSR1(3);   /* Setup 64 bytes per MB 7-13 */
       putreg32(regval, priv->base + IMXRT_CAN_FDCTRL_OFFSET);

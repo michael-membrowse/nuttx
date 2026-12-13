@@ -56,7 +56,7 @@ static int IRAM_ATTR esp32_fromcpu_interrupt(int irq, void *context,
 {
   uintptr_t regaddr;
 
-  DEBUGASSERT((unsigned)fromcpu < CONFIG_SMP_NCPUS);
+  DEBUGASSERT((unsigned)fromcpu < CPU_SETSIZE);
   DEBUGASSERT(fromcpu != this_cpu());
 
   /* Clear the interrupt from the other CPU */
@@ -67,7 +67,7 @@ static int IRAM_ATTR esp32_fromcpu_interrupt(int irq, void *context,
 
   /* Smp call handler */
 
-  xtensa_smp_call_handler(irq, context, arg);
+  xtensa_cpu_call_handler(irq, context, arg);
 
   return OK;
 }
@@ -106,7 +106,7 @@ int IRAM_ATTR xtensa_intercpu_interrupt(int tocpu, int intcode)
 {
   int fromcpu;
 
-  DEBUGASSERT((unsigned)tocpu < CONFIG_SMP_NCPUS &&
+  DEBUGASSERT((unsigned)tocpu < CPU_SETSIZE &&
               (unsigned)intcode <= UINT8_MAX);
 
   fromcpu = this_cpu();

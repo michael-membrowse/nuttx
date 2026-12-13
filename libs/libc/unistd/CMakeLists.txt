@@ -67,8 +67,6 @@ set(SRCS
     lib_lockf.c
     lib_flock.c
     lib_getpass.c
-    lib_chdir.c
-    lib_fchdir.c
     lib_confstr.c
     lib_ulimit.c)
 
@@ -112,15 +110,12 @@ elseif(NOT CONFIG_SCHED_NGROUPS)
   list(APPEND SRCS lib_getgroups.c lib_setgroups.c)
 endif()
 
-if(NOT CONFIG_DISABLE_ENVIRON)
-  list(APPEND SRCS lib_restoredir.c)
-endif()
-
 if(CONFIG_LIBC_EXECFUNCS)
   list(APPEND SRCS lib_execl.c lib_execle.c lib_execv.c lib_execvp.c)
 endif()
 
 list(APPEND SRCS lib_truncate.c lib_fallocate.c)
+list(APPEND SRCS lib_posix_close.c lib_posix_fadvise.c)
 
 if(CONFIG_ARCH_HAVE_VFORK OR CONFIG_ARCH_HAVE_FORK)
   list(APPEND SRCS lib_fork.c)

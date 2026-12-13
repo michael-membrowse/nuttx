@@ -230,6 +230,7 @@ struct statfs;
 struct pollfd_s;
 struct mtd_dev_s;
 struct uio;
+struct task_group_s;
 
 /* The internal representation of type DIR is just a container for an inode
  * reference, and the path of directory.
@@ -274,14 +275,16 @@ struct file_operations
                         size_t buflen);
   CODE off_t   (*seek)(FAR struct file *filep, off_t offset, int whence);
   CODE int     (*ioctl)(FAR struct file *filep, int cmd, unsigned long arg);
-  CODE int     (*mmap)(FAR struct file *filep,
-                       FAR struct mm_map_entry_s *map);
   CODE int     (*truncate)(FAR struct file *filep, off_t length);
 
   CODE int     (*poll)(FAR struct file *filep, FAR struct pollfd_s *fds,
                        bool setup);
   CODE ssize_t (*readv)(FAR struct file *filep, FAR struct uio *uio);
   CODE ssize_t (*writev)(FAR struct file *filep, FAR struct uio *uio);
+#ifdef CONFIG_FS_FILEMAP
+  CODE int     (*mmap)(FAR struct file *filep,
+                       FAR struct mm_map_entry_s *map);
+#endif
 
   /* The two structures need not be common after this point */
 
@@ -348,13 +351,15 @@ struct mountpt_operations
                         size_t buflen);
   CODE off_t   (*seek)(FAR struct file *filep, off_t offset, int whence);
   CODE int     (*ioctl)(FAR struct file *filep, int cmd, unsigned long arg);
-  CODE int     (*mmap)(FAR struct file *filep,
-                       FAR struct mm_map_entry_s *map);
   CODE int     (*truncate)(FAR struct file *filep, off_t length);
   CODE int     (*poll)(FAR struct file *filep, FAR struct pollfd_s *fds,
                        bool setup);
   CODE ssize_t (*readv)(FAR struct file *filep, FAR struct uio *uio);
   CODE ssize_t (*writev)(FAR struct file *filep, FAR struct uio *uio);
+#ifdef CONFIG_FS_FILEMAP
+  CODE int     (*mmap)(FAR struct file *filep,
+                       FAR struct mm_map_entry_s *map);
+#endif
 
   /* The two structures need not be common after this point. The following
    * are extended methods needed to deal with the unique needs of mounted
@@ -570,8 +575,8 @@ struct fd
   #ifdef CONFIG_FDSAN
   uint64_t          f_tag_fdsan; /* File owner fdsan tag, init to 0 */
 #endif
-#if CONFIG_FS_BACKTRACE > 0
-  FAR void         *f_backtrace[CONFIG_FS_BACKTRACE]; /* Backtrace to while file opens */
+#ifdef CONFIG_FS_BACKTRACE
+  FAR void         *f_backtrace; /* Backtrace to while file opens */
 #endif
 };
 
@@ -1971,6 +1976,30 @@ int nx_fstat(int fd, FAR struct stat *buf);
  ****************************************************************************/
 
 int nx_stat(FAR const char *path, FAR struct stat *buf, int resolve);
+
+/****************************************************************************
+ * Name: fs_cwd_inherit
+ *
+ * Description:
+ *   Give the new task group 'group' a copy of the current directory of the
+ *   task group of the caller.
+ *
+ * Returned Value:
+ *   OK on success, -ENOMEM if the copy cannot be allocated.
+ *
+ ****************************************************************************/
+
+int fs_cwd_inherit(FAR struct task_group_s *group);
+
+/****************************************************************************
+ * Name: fs_cwd_release
+ *
+ * Description:
+ *   Release the current directory of a task group that is destroyed.
+ *
+ ****************************************************************************/
+
+void fs_cwd_release(FAR struct task_group_s *group);
 
 /****************************************************************************
  * Name: file_fchstat

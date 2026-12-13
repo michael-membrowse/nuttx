@@ -31,6 +31,7 @@
 #include <nuttx/compiler.h>
 #include <nuttx/sched.h>
 #include <nuttx/userspace.h>
+#include <nuttx/tls.h>
 
 #include <sys/types.h>
 #include <stdbool.h>
@@ -50,6 +51,11 @@ typedef CODE void (*mm_delaycb_t)(FAR void *mem);
 
 #if CONFIG_MM_HEAP_MEMPOOL_THRESHOLD >= 0
 #  define CONFIG_MM_HEAP_MEMPOOL
+#endif
+
+#if defined(CONFIG_MM_RECORD_PID) || defined(CONFIG_MM_RECORD_SEQNO) || \
+    defined(CONFIG_MM_RECORD_STACK)
+#  define CONFIG_MM_RECORD
 #endif
 
 /* If the MCU has a small (16-bit) address capability, then we will use
@@ -116,7 +122,9 @@ typedef CODE void (*mm_delaycb_t)(FAR void *mem);
 
 #define mm_memdump_s malltask
 
-#if defined(CONFIG_ARCH_ADDRENV) && defined(CONFIG_BUILD_KERNEL)
+#ifdef CONFIG_MM_TASK_HEAP
+#  define USR_HEAP (*umm_getheap())
+#elif defined(CONFIG_ARCH_ADDRENV) && defined(CONFIG_BUILD_KERNEL)
 /* In the kernel build, there are multiple user heaps; one for each task
  * group.  In this build configuration, the user heap structure lies
  * in a reserved region at the beginning of the .bss/.data address
@@ -138,6 +146,11 @@ typedef CODE void (*mm_delaycb_t)(FAR void *mem);
 /* Otherwise, the user heap data structures are in common .bss */
 
 #  define USR_HEAP g_mmheap
+#endif
+
+#ifdef CONFIG_MM_TASK_HEAP
+FAR struct mm_heap_s **umm_getheap(void);
+unsigned int mm_heap_ref(FAR struct mm_heap_s *heap, int delta);
 #endif
 
 /* MM_INTERNAL_HEAP() selects the heaps whose failed allocations mm_malloc()
@@ -163,26 +176,27 @@ typedef CODE void (*mm_delaycb_t)(FAR void *mem);
 #  endif
 #endif
 
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
 #  define MM_DUMP_ALLOC(dump, node) \
     ((node) != NULL && (dump)->pid == PID_MM_ALLOC && \
      (node)->pid != PID_MM_MEMPOOL)
-#  ifdef CONFIG_MM_BACKTRACE_SEQNO
-#    define MM_DUMP_SEQNO(dump, node) \
-    ((node)->seqno >= (dump)->seqmin && (node)->seqno <= (dump)->seqmax)
-#  else
-#    define MM_DUMP_SEQNO(dump,node)  (true)
-#  endif
 #  define MM_DUMP_ASSIGN(dump, node) \
     ((node) != NULL && (dump)->pid == (node)->pid)
 #  define MM_DUMP_LEAK(dump, node) \
     ((node) != NULL && (dump)->pid == PID_MM_LEAK && (node)->pid >= 0 && \
      kill((node)->pid, 0) != 0)
 #else
-#  define MM_DUMP_ALLOC(dump,node)  ((dump)->pid == PID_MM_ALLOC)
+#  define MM_DUMP_ALLOC(dump, node) \
+    ((node) != NULL && (dump)->pid == PID_MM_ALLOC)
+#  define MM_DUMP_ASSIGN(dump, node) (false)
+#  define MM_DUMP_LEAK(dump, pid)    (false)
+#endif
+
+#ifdef CONFIG_MM_RECORD_SEQNO
+#  define MM_DUMP_SEQNO(dump, node) \
+    ((node)->seqno >= (dump)->seqmin && (node)->seqno <= (dump)->seqmax)
+#else
 #  define MM_DUMP_SEQNO(dump,node)  (true)
-#  define MM_DUMP_ASSIGN(dump,node) (false)
-#  define MM_DUMP_LEAK(dump,pid)    (false)
 #endif
 
 #if CONFIG_MM_DEFAULT_ALIGNMENT == 0
@@ -195,7 +209,7 @@ typedef CODE void (*mm_delaycb_t)(FAR void *mem);
 #define MM_ALLOC_MAGIC   0xaa
 #define MM_FREE_MAGIC    0x55
 
-#ifdef CONFIG_MM_BACKTRACE_SEQNO
+#ifdef CONFIG_MM_RECORD_SEQNO
 #  define MM_INCSEQNO(p) ((p)->seqno = g_mm_seqno++)
 #else
 #  define MM_INCSEQNO(p)
@@ -221,14 +235,15 @@ struct mm_heap_config_s
   bool            allocheap;
 };
 
-struct mempool_init_s
+struct mm_pool_config_s
 {
   FAR const size_t *poolsize;
   size_t            npools;
   size_t            threshold;
   size_t            chunksize;
+  size_t            init_chunksize;
   size_t            expandsize;
-  size_t            dict_expendsize;
+  size_t            dict_expandsize;
 };
 
 /****************************************************************************
@@ -240,7 +255,7 @@ extern "C"
 {
 #endif
 
-#ifdef CONFIG_MM_BACKTRACE_SEQNO
+#ifdef CONFIG_MM_RECORD_SEQNO
 DECLARE_PER_CPU_BMP(unsigned long, g_mm_seqno);
 #  define g_mm_seqno this_cpu_var_bmp(g_mm_seqno)
 #endif
@@ -307,17 +322,10 @@ mm_initialize(FAR const char *name, FAR void *heapstart, size_t heapsize)
 #ifdef CONFIG_MM_HEAP_MEMPOOL
 FAR struct mm_heap_s *
 mm_initialize_pool(FAR const struct mm_heap_config_s *config,
-                   FAR const struct mempool_init_s *init);
-
-FAR struct mm_heap_s *
-mm_initialize_pool_initial(FAR const struct mm_heap_config_s *config,
-                           FAR const struct mempool_init_s *init,
-                           size_t initialsize);
+                   FAR const struct mm_pool_config_s *poolconfig);
 
 #else
-#  define mm_initialize_pool(config, init) mm_initialize_heap(config)
-#  define mm_initialize_pool_initial(config, init, initialsize) \
-     mm_initialize_heap(config)
+#  define mm_initialize_pool(config, poolconfig) mm_initialize_heap(config)
 #endif
 
 void mm_addregion(FAR struct mm_heap_s *heap, FAR void *heapstart,
@@ -464,6 +472,12 @@ bool kmm_heapmember(FAR void *mem);
 
 FAR void *mm_brkaddr(FAR struct mm_heap_s *heap, int region);
 
+/* Functions contained in mm_sbrk.c *****************************************/
+
+#ifdef CONFIG_BUILD_KERNEL
+int mm_sbrk(FAR struct mm_heap_s *heap, intptr_t incr, FAR void **mem);
+#endif
+
 /* Functions contained in umm_brkaddr.c *************************************/
 
 FAR void *umm_brkaddr(int region);
@@ -502,7 +516,7 @@ size_t mm_heapfree_largest(FAR struct mm_heap_s *heap);
 
 #ifdef CONFIG_MM_KERNEL_HEAP
 struct mallinfo kmm_mallinfo(void);
-#  if CONFIG_MM_BACKTRACE >= 0
+#  ifdef CONFIG_MM_RECORD_PID
 struct mallinfo_task kmm_mallinfo_task(FAR const struct malltask *task);
 #  endif
 #endif

@@ -22,6 +22,14 @@
 
 set(SRCS pp502x_boot.c)
 
+if(CONFIG_DEV_GPIO)
+  list(APPEND SRCS pp502x_gpio.c)
+endif()
+
+if(CONFIG_APPLE_IPOD_VIDEO_LCD)
+  list(APPEND SRCS pp502x_lcd.c)
+endif()
+
 target_sources(board PRIVATE ${SRCS})
 
 set_property(GLOBAL PROPERTY LD_SCRIPT "${NUTTX_BOARD_DIR}/scripts/ld.script")

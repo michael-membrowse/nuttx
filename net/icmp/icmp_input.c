@@ -182,6 +182,16 @@ static int icmp_delivery_callback(FAR struct icmp_conn_s *conn,
   FAR struct icmp_deliver_s *info = arg;
   FAR struct net_driver_s   *dev  = info->dev;
   FAR struct icmp_hdr_s     *icmp = IPBUF(info->iphdrlen);
+  uint16_t                   len  = dev->d_len;
+
+#ifdef CONFIG_NET_IGMP_SOCKET
+  /* Raw IPPROTO_IGMP sockets do not receive ICMP packets */
+
+  if (conn->proto != IPPROTO_ICMP)
+    {
+      return 0;
+    }
+#endif
 
   if (icmp_filter(conn->filter, icmp->type) &&
       (icmp->type != ICMP_ECHO_REPLY || conn->id != icmp->id ||
@@ -197,6 +207,12 @@ static int icmp_delivery_callback(FAR struct icmp_conn_s *conn,
       icmp_datahandler(dev, conn, info->iphdrlen);
     }
 
+  /* A receiver that was waiting marks the packet as consumed by setting
+   * d_len to zero.  Restore the length, so that the next socket and the
+   * ICMP protocol still get the whole packet.
+   */
+
+  dev->d_len = len;
   return 0;
 }
 
@@ -227,6 +243,46 @@ static bool icmp_deliver(FAR struct net_driver_s *dev, uint16_t iphdrlen)
 
   return info.delivered;
 }
+
+#ifdef CONFIG_NET_IGMP_SOCKET
+/****************************************************************************
+ * Name: icmp_igmp_callback
+ *
+ * Description:
+ *   Copy an IGMP packet to one raw IPPROTO_IGMP socket.
+ *
+ * Input Parameters:
+ *   conn - A pointer to the connection structure.
+ *   arg - The context information
+ *
+ ****************************************************************************/
+
+static int icmp_igmp_callback(FAR struct icmp_conn_s *conn, FAR void *arg)
+{
+  FAR struct icmp_deliver_s *info = arg;
+  FAR struct net_driver_s   *dev  = info->dev;
+  uint16_t                   len  = dev->d_len;
+
+  if (conn->proto != IPPROTO_IGMP)
+    {
+      return 0;
+    }
+
+  info->delivered = true;
+  if (devif_conn_event(dev, ICMP_NEWDATA, conn->sconn.s_list) ==
+      ICMP_NEWDATA)
+    {
+      icmp_datahandler(dev, conn, info->iphdrlen);
+    }
+
+  /* A receiver that was waiting marks the packet as consumed.  Restore the
+   * length for the next socket and for the IGMP protocol.
+   */
+
+  dev->d_len = len;
+  return 0;
+}
+#endif
 #endif
 
 /****************************************************************************
@@ -265,6 +321,39 @@ static uint32_t icmp_timestamp(void)
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
+
+/****************************************************************************
+ * Name: icmp_igmp_deliver
+ *
+ * Description:
+ *   Copy a received IGMP packet, with its IP header, to every raw
+ *   IPPROTO_IGMP socket.  The packet in the device buffer is not changed.
+ *
+ * Input Parameters:
+ *   dev - The device driver structure containing the received IGMP
+ *         packet
+ *
+ * Returned Value:
+ *   None
+ *
+ * Assumptions:
+ *   The network is locked.
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_NET_IGMP_SOCKET
+void icmp_igmp_deliver(FAR struct net_driver_s *dev)
+{
+  FAR struct ipv4_hdr_s *ipv4 = IPv4BUF;
+  struct icmp_deliver_s info;
+
+  info.dev       = dev;
+  info.iphdrlen  = (ipv4->vhl & IPv4_HLMASK) << 2;
+  info.delivered = false;
+
+  icmp_foreach(icmp_igmp_callback, &info);
+}
+#endif
 
 /****************************************************************************
  * Name: icmp_input
@@ -326,6 +415,7 @@ void icmp_input(FAR struct net_driver_s *dev)
   if (icmp->type == ICMP_ECHO_REQUEST)
     {
       in_addr_t src_ipaddr;
+      in_addr_t org_dest;
 
       /* According to RFC1122 section 3.2.2.6， an ICMP Echo Request
        * which has a broadcast/multicast ip address should be discarded
@@ -344,10 +434,32 @@ void icmp_input(FAR struct net_driver_s *dev)
 
       icmp->type = ICMP_ECHO_REPLY;
 
-      /* Swap IP addresses. */
+      /* Swap IP addresses per RFC 792 / RFC 1122 Section 3.2.1.3:
+       *   - Unicast destination: reply source MUST be the request's
+       *     destination IP (the "specific-destination" of the request).
+       *     Required for multi-interface deployments where the request
+       *     was destined for an IP assigned to an interface other than
+       *     the receiving one.
+       *   - Broadcast/multicast destination: reply source MUST be a
+       *     unicast address; fall back to the receiving device's
+       *     unicast IP since broadcast/multicast addresses are
+       *     forbidden as IP source per RFC 1122 Section 3.2.1.3.
+       */
+
+      org_dest = net_ip4addr_conv32(ipv4->destipaddr);
 
       net_ipv4addr_hdrcopy(ipv4->destipaddr, ipv4->srcipaddr);
-      net_ipv4addr_hdrcopy(ipv4->srcipaddr, &dev->d_ipaddr);
+
+      if (net_ipv4addr_cmp(org_dest, INADDR_BROADCAST) ||
+          net_ipv4addr_broadcast(org_dest, dev->d_netmask) ||
+          IN_MULTICAST(NTOHL(org_dest)))
+        {
+          net_ipv4addr_hdrcopy(ipv4->srcipaddr, &dev->d_ipaddr);
+        }
+      else
+        {
+          net_ipv4addr_hdrcopy(ipv4->srcipaddr, &org_dest);
+        }
 
       /* Recalculate the ICMP checksum */
 
@@ -371,7 +483,7 @@ void icmp_input(FAR struct net_driver_s *dev)
        * checksum for the change of type
        */
 #ifdef CONFIG_NET_ICMP_CHECKSUMS
-      if (icmp->icmpchksum >= HTONS(0xffff - (ICMP_ECHO_REQUEST << 8)))
+      if (icmp->icmpchksum > HTONS(0xffff - (ICMP_ECHO_REQUEST << 8)))
         {
           icmp->icmpchksum += HTONS(ICMP_ECHO_REQUEST << 8) + 1;
         }

@@ -66,7 +66,7 @@ if(CONFIG_LCD_BACKPACK)
   list(APPEND SRCS stm32_lcd_backpack.c)
 endif()
 
-if(CONFIG_LCD_SSD1306)
+if(CONFIG_LCD_SSD1306 AND NOT EXISTS ${NUTTX_BOARD_DIR}/src/stm32_ssd1306.c)
   list(APPEND SRCS stm32_ssd1306.c)
 endif()
 
@@ -146,6 +146,10 @@ endif()
 
 if(CONFIG_SENSORS_MLX90614)
   list(APPEND SRCS stm32_mlx90614.c)
+endif()
+
+if(CONFIG_BOARD_STM32_EEPRMA1)
+  list(APPEND SRCS stm32_eeprma1.c)
 endif()
 
 if(CONFIG_SENSORS_MAX31855)

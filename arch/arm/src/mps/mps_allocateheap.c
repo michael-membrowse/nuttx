@@ -184,20 +184,30 @@ void up_allocate_heap(void **heap_start, size_t *heap_size)
   /* Return the heap settings */
 
   *heap_start = (void *)g_idle_topstack;
-  if (g_idle_topstack > MPS_SRAM1_START + MPS_SRAM1_SIZE)
+
+  if (g_idle_topstack < MPS_SRAM1_START + MPS_SRAM1_SIZE)
     {
-      /* If the range of SRAM1 is exceeded, we think that the extern REGION
-       * is enabled
-       */
+      /* Using SRAM1 */
+
+      *heap_size  = MPS_SRAM1_START + MPS_SRAM1_SIZE - g_idle_topstack;
+    }
+#if defined(MPS_SRAM2_START)
+  else if (g_idle_topstack < MPS_SRAM2_START + MPS_SRAM2_SIZE)
+    {
+      /* Using SRAM2 */
+
+      *heap_size  = MPS_SRAM2_START + MPS_SRAM2_SIZE - g_idle_topstack;
+    }
+#endif
+  else
+    {
+      /* Using PSRAM */
 
       *heap_size  = PRIMARY_RAM_END - g_idle_topstack;
     }
-  else
-    {
-      *heap_size  = MPS_SRAM1_START + MPS_SRAM1_SIZE - g_idle_topstack;
-    }
 
 #  if defined(CONFIG_MM_KERNEL_HEAP)
+  *heap_start += CONFIG_MM_KERNEL_HEAPSIZE;
   *heap_size -= CONFIG_MM_KERNEL_HEAPSIZE;
 #  endif
 
@@ -249,23 +259,8 @@ void up_allocate_kheap(void **heap_start, size_t *heap_size)
   *heap_start = (void *)USERSPACE->us_bssend;
   *heap_size  = ubase - (uintptr_t)USERSPACE->us_bssend;
 #  else
-  if (g_idle_topstack > MPS_SRAM1_START + MPS_SRAM1_SIZE)
-    {
-      /* If the range of SRAM1 is exceeded, we think that the extern REGION
-       * is enabled
-       */
-
-      *heap_size  = PRIMARY_RAM_END - g_idle_topstack;
-    }
-  else
-    {
-      *heap_size  = MPS_SRAM1_START + MPS_SRAM1_SIZE - g_idle_topstack;
-    }
-
-  *heap_size -= CONFIG_MM_KERNEL_HEAPSIZE;
-  *heap_start = (void *)g_idle_topstack + *heap_size;
+  *heap_start = (void *)g_idle_topstack;
   *heap_size = CONFIG_MM_KERNEL_HEAPSIZE;
-
 #  endif
 }
 #endif
@@ -323,11 +318,23 @@ void *up_textheap_memalign(const char *sectname,
 void *up_textheap_memalign(size_t align, size_t size)
 #  endif
 {
-  uintptr_t base = (uintptr_t)MPS_SRAM2_START + g_alloc_count;
-  uintptr_t ret = ALIGN_UP(base, align);
+  if (CONFIG_RAM_START > MPS_SRAM2_START)
+    {
+      /* Use the SRAM2 for boot elf text sections */
 
-  g_alloc_count += ret - base + size;
-  return (void *)ret;
+      uintptr_t base = (uintptr_t)MPS_SRAM2_START + g_alloc_count;
+      uintptr_t ret = ALIGN_UP(base, align);
+
+      g_alloc_count += ret - base + size;
+
+      return (void *)ret;
+    }
+  else
+    {
+      /* Use the normal heap for application or so */
+
+      return memalign(align, size);
+    }
 }
 #endif
 
@@ -342,6 +349,10 @@ void *up_textheap_memalign(size_t align, size_t size)
 #if defined(CONFIG_ARCH_USE_TEXT_HEAP)
 void up_textheap_free(void *p)
 {
+  if (CONFIG_RAM_START <= MPS_SRAM2_START)
+    {
+      return free(p);
+    }
 }
 #endif
 

@@ -112,9 +112,9 @@ int hcreate_r(size_t nel, FAR struct hsearch_data *htab)
   size_t idx;
   unsigned int p2;
 
-  /* Make sure this this isn't called when a table already exists. */
+  /* Make sure this isn't called with NULL or when a table already exists. */
 
-  if (htab->htable != NULL)
+  if (htab == NULL || htab->htable != NULL)
     {
       _NX_SETERRNO(-EINVAL);
       return 0;
@@ -143,7 +143,7 @@ int hcreate_r(size_t nel, FAR struct hsearch_data *htab)
           nel >>= 1;
         }
 
-      nel = 1 << p2;
+      nel = (size_t)1 << p2;
     }
 
   /* Allocate the table. */
@@ -190,7 +190,7 @@ void hdestroy_r(FAR struct hsearch_data *htab)
   FAR struct internal_entry *ie;
   size_t idx;
 
-  if (htab->htable == NULL)
+  if (htab == NULL || htab->htable == NULL)
     {
       return;
     }
@@ -219,7 +219,8 @@ void hdestroy_r(FAR struct hsearch_data *htab)
  * Input Parameters:
  *   item - The search key
  *   action - The action to take if the item is not found
- *   retval - The location to return the search result
+ *   retval - The location to return the search result.  It can be NULL
+ *            for DELETE, which returns no entry.
  *   htab - The hash table to be searched
  *
  * Returned Value:
@@ -234,6 +235,18 @@ int hsearch_r(ENTRY item, ACTION action, FAR ENTRY **retval,
   FAR struct internal_entry *ie;
   uint32_t hashval;
   size_t len;
+
+  if (htab == NULL || htab->htable == NULL || item.key == NULL ||
+      (retval == NULL && action != DELETE))
+    {
+      if (retval != NULL)
+        {
+          *retval = NULL;
+        }
+
+      _NX_SETERRNO(-EINVAL);
+      return 0;
+    }
 
   len = strlen(item.key);
   hashval = (*g_default_hash)(item.key, len);
@@ -252,6 +265,11 @@ int hsearch_r(ENTRY item, ACTION action, FAR ENTRY **retval,
 
   if (action == DELETE)
     {
+      if (retval != NULL)
+        {
+          *retval = NULL;
+        }
+
       if (ie != NULL)
         {
           SLIST_REMOVE(head, ie, internal_entry, link);
@@ -260,6 +278,7 @@ int hsearch_r(ENTRY item, ACTION action, FAR ENTRY **retval,
           return 1;
         }
 
+      _NX_SETERRNO(-ESRCH);
       return 0;
     }
   else if (ie != NULL)
@@ -270,6 +289,7 @@ int hsearch_r(ENTRY item, ACTION action, FAR ENTRY **retval,
   else if (action == FIND)
     {
       *retval = NULL;
+      _NX_SETERRNO(-ESRCH);
       return 0;
     }
 
@@ -277,6 +297,7 @@ int hsearch_r(ENTRY item, ACTION action, FAR ENTRY **retval,
   if (ie == NULL)
     {
       *retval = NULL;
+      _NX_SETERRNO(-ENOMEM);
       return 0;
     }
 
@@ -311,6 +332,11 @@ void hforeach_r(hforeach_t handle, FAR void *data,
   FAR struct internal_entry *ie;
   FAR struct internal_entry *tmp;
   size_t len;
+
+  if (handle == NULL || htab == NULL || htab->htable == NULL)
+    {
+      return;
+    }
 
   for (len = 0; len < htab->htablesize; len++)
     {

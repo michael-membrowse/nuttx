@@ -103,11 +103,15 @@ config NET_UDP_NPOLLWAITERS
 
 config NET_UDP_WRITE_BUFFERS
 	bool "Enable UDP/IP write buffering"
-	default n
+	default BUILD_KERNEL
 	select NET_WRITE_BUFFERS
 	---help---
 		Write buffers allows buffering of ongoing UDP/IP packets, providing
 		for higher performance, streamed output.
+
+		The default is y in a kernel build.  There, a send copies the user
+		data to the write buffers before it returns, so the socket layer
+		does not copy it through a kernel buffer first.
 
 		You might want to disable UDP/IP write buffering on a highly memory
 		memory constrained system where there are no performance issues.
@@ -142,7 +146,7 @@ config NET_UDP_WRBUFFER_DEBUG
 	bool "Force write buffer debug"
 	default n
 	depends on DEBUG_FEATURES
-	select IOB_DEBUG
+	select DEBUG_IOB
 	---help---
 		This option will force debug output from UDP write buffer logic,
 		even without network debug output.  This is not normally something
@@ -154,7 +158,7 @@ config NET_UDP_WRBUFFER_DUMP
 	bool "Force write buffer dump"
 	default n
 	depends on DEBUG_NET || NET_UDP_WRBUFFER_DEBUG
-	select IOB_DEBUG
+	select DEBUG_IOB
 	---help---
 		Dump the contents of the write buffers.  You do not want to do this
 		unless you really want to analyze the write buffer transfers in

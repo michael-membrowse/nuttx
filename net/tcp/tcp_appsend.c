@@ -81,21 +81,18 @@
  ****************************************************************************/
 
 void tcp_appsend(FAR struct net_driver_s *dev, FAR struct tcp_conn_s *conn,
-                 uint16_t result)
+                 uint32_t result)
 {
   uint8_t hdrlen;
 
-  ninfo("result: %04x d_sndlen: %d conn->tx_unacked: %" PRId32 "\n",
-        result, dev->d_sndlen, (uint32_t)conn->tx_unacked);
+  ninfo("result: %08" PRIx32 " d_sndlen: %d conn->tx_unacked: %" PRId32
+        "\n", result, dev->d_sndlen, (uint32_t)conn->tx_unacked);
 
   /* Need to update the recv window? */
 
   if (tcp_should_send_recvwindow(conn))
     {
       result |= TCP_SNDACK;
-#ifdef CONFIG_NET_TCP_DELAYED_ACK
-      conn->rx_unackseg = 0;
-#endif
     }
 
 #ifdef CONFIG_NET_TCP_DELAYED_ACK
@@ -104,10 +101,6 @@ void tcp_appsend(FAR struct net_driver_s *dev, FAR struct tcp_conn_s *conn,
   else if ((result & TCP_SNDACK) != 0)
     {
       /* Yes.. Handle delayed acknowledgments */
-
-      /* Reset the ACK timer in any event. */
-
-      conn->rx_acktimer = 0;
 
       /* Per RFC 1122:  "...in a stream of full-sized segments there
        * SHOULD be an ACK for at least every second segment."
@@ -129,20 +122,26 @@ void tcp_appsend(FAR struct net_driver_s *dev, FAR struct tcp_conn_s *conn,
        *    traffic and better performance but seems non-compliant.
        */
 
-      if (conn->rx_unackseg >= CONFIG_NET_TCP_ACK_FREQUENCY - 1 ||
-          dev->d_sndlen > 0 || result != TCP_SNDACK)
-        {
-          /* Reset the delayed ACK state and send the ACK with this packet. */
+      /* TCP_ACKDATA only reports that the peer acknowledged outgoing data.
+       * It does not require an immediate ACK for the incoming data.
+       */
 
-          conn->rx_unackseg = 0;
-        }
-      else
+      if (conn->rx_unackseg < CONFIG_NET_TCP_ACK_FREQUENCY - 1 &&
+          dev->d_sndlen == 0 &&
+          (result & ~TCP_ACKDATA) == TCP_SNDACK &&
+          (conn->tcpstateflags == TCP_ESTABLISHED ||
+           conn->tcpstateflags == TCP_FIN_WAIT_1 ||
+           conn->tcpstateflags == TCP_FIN_WAIT_2))
         {
           /* This is only an ACK and there is no TX data being sent.
            * Count one more un-ACKed segment and don't send anything now.
            */
 
-          conn->rx_unackseg++;
+          if (conn->rx_unackseg++ == 0)
+            {
+              tcp_update_delaytimer(conn, 1);
+            }
+
           return;
         }
     }
@@ -155,7 +154,6 @@ void tcp_appsend(FAR struct net_driver_s *dev, FAR struct tcp_conn_s *conn,
   else if (dev->d_sndlen > 0 && conn->rx_unackseg > 0)
     {
       result |= TCP_SNDACK;
-      conn->rx_unackseg = 0;
     }
 #endif
 
@@ -271,12 +269,12 @@ void tcp_appsend(FAR struct net_driver_s *dev, FAR struct tcp_conn_s *conn,
  ****************************************************************************/
 
 void tcp_rexmit(FAR struct net_driver_s *dev, FAR struct tcp_conn_s *conn,
-                uint16_t result)
+                uint32_t result)
 {
   uint8_t hdrlen;
 
-  ninfo("result: %04x d_sndlen: %d conn->tx_unacked: %" PRId32 "\n",
-        result, dev->d_sndlen, (uint32_t)conn->tx_unacked);
+  ninfo("result: %08" PRIx32 " d_sndlen: %d conn->tx_unacked: %" PRId32
+        "\n", result, dev->d_sndlen, (uint32_t)conn->tx_unacked);
 
   /* Get the IP header length associated with the IP domain configured for
    * this TCP connection.

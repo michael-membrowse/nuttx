@@ -1,4 +1,4 @@
-lib_bsprintf
+lib_osprintf
 ============
 
 This function is mainly used to output the contents of the input
@@ -18,6 +18,9 @@ https://en.cppreference.com/w/c/io/fscanf
    6. It is recommended that the “char[]” array be placed at the end of
       the structure to prevent parameter configuration errors such as
       “%.20s” from causing problems in parsing the entire buffer.
+   7. With CONFIG_LIBC_PRINT_EXTENSION, “%pq” is a b16_t (Q16.16)
+      member. It is printed like “%f”, with the same flags, width and
+      precision, and 6 decimal places by default.
 
 -  **demo**
 
@@ -93,8 +96,8 @@ https://en.cppreference.com/w/c/io/fscanf
        lib_stdoutstream(&stdoutstream, stdout);
 
        flockfile(stdout);
-       lib_bsprintf(&stdoutstream.common, sv, &test_v);
-       lib_bsprintf(&stdoutstream.common, sg, &test_g);
+       lib_osprintf(&stdoutstream.common, sv, &test_v);
+       lib_osprintf(&stdoutstream.common, sg, &test_g);
        funlockfile(stdout);
       #else
        struct lib_rawoutstream_s rawoutstream;
@@ -103,17 +106,17 @@ https://en.cppreference.com/w/c/io/fscanf
        lib_rawoutstream(&rawoutstream, STDOUT_FILENO);
        lib_bufferedoutstream(&outstream, &rawoutstream.common);
 
-       lib_bsprintf(&outstream.common, sv, &test_v);
-       lib_bsprintf(&outstream.common, sg, &test_g);
+       lib_osprintf(&outstream.common, sv, &test_v);
+       lib_osprintf(&outstream.common, sg, &test_g);
 
        lib_stream_flush(&outstream.common);
       #endif
 
-lib_bscanf
+lib_oscanf
 ==========
 
 This function adds a formatted standard scanf string to the
-structure(lib_bscanf). 1. https://zh.cppreference.com/w/c/io/fscanf
+structure(lib_oscanf). 1. https://zh.cppreference.com/w/c/io/fscanf
 
 -  **special**:
 
@@ -128,6 +131,10 @@ structure(lib_bscanf). 1. https://zh.cppreference.com/w/c/io/fscanf
       spaces, please use %{length}c, but make sure that the length of
       the string can fill the array, otherwise an error will occur.
    6. %[] collection and %n are not supported.
+   7. With CONFIG_LIBC_PRINT_EXTENSION and CONFIG_LIBC_FLOATINGPOINT,
+      “%pq” is a b16_t (Q16.16) member: a real number is read and stored
+      as the nearest b16_t, saturated at the b16_t limits. sscanf() keeps
+      the standard “%p”.
 
 -  **demo**
 
@@ -178,4 +185,4 @@ structure(lib_bscanf). 1. https://zh.cppreference.com/w/c/io/fscanf
    ::
 
       struct test vg;
-      ret = lib_bscanf(binput, bflag, &vg);
+      ret = lib_oscanf(binput, bflag, &vg);

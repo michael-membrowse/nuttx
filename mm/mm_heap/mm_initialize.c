@@ -32,6 +32,7 @@
 
 #include <nuttx/lib/lib.h>
 #include <nuttx/sched_note.h>
+#include <nuttx/atomic.h>
 #include <nuttx/mm/mm.h>
 #include <nuttx/mm/kasan.h>
 
@@ -63,7 +64,7 @@
  * Private Functions
  ****************************************************************************/
 
-#if defined(CONFIG_MM_HEAP_MEMPOOL) && CONFIG_MM_BACKTRACE >= 0
+#if defined(CONFIG_MM_HEAP_MEMPOOL) && defined(CONFIG_MM_RECORD_PID)
 
 /****************************************************************************
  * Name: mempool_memalign
@@ -90,8 +91,11 @@ static FAR void *mempool_memalign(FAR void *arg, size_t alignment,
   return ret;
 }
 #else
-#  define mempool_memalign mm_memalign
+#  define mempool_memalign ((mempool_multiple_alloc_t)mm_memalign)
 #endif
+
+#  define mempool_malloc_size ((mempool_multiple_alloc_size_t)mm_malloc_size)
+#  define mempool_free ((mempool_multiple_free_t)mm_free)
 
 /****************************************************************************
  * Public Functions
@@ -124,7 +128,13 @@ void mm_addregion(FAR struct mm_heap_s *heap, FAR void *heapstart,
 #if CONFIG_MM_REGIONS > 1
   int idx;
 
-  DEBUGVERIFY(mm_lock(heap));
+  /* The lock can fail (see mm_malloc()): then add nothing */
+
+  if (mm_lock(heap) < 0)
+    {
+      return;
+    }
+
   kasan_bypass(true);
 
   idx = heap->mm_nregions;
@@ -141,7 +151,14 @@ void mm_addregion(FAR struct mm_heap_s *heap, FAR void *heapstart,
 
 #else
 #  define idx 0
-  DEBUGVERIFY(mm_lock(heap));
+
+  /* The lock can fail (see mm_malloc()): then add nothing */
+
+  if (mm_lock(heap) < 0)
+    {
+      return;
+    }
+
   kasan_bypass(true);
 #endif
 
@@ -205,7 +222,7 @@ void mm_addregion(FAR struct mm_heap_s *heap, FAR void *heapstart,
    */
 
   heap->mm_heapstart[idx]          = (FAR struct mm_allocnode_s *)heapbase;
-  MM_ADD_BACKTRACE(heap, heap->mm_heapstart[idx]);
+  MM_RECORD(heap, heap->mm_heapstart[idx]);
   heap->mm_heapstart[idx]->size    = MM_SIZEOF_ALLOCNODE | MM_ALLOC_BIT;
   node                             = (FAR struct mm_freenode_s *)
                                      (heapbase + MM_SIZEOF_ALLOCNODE);
@@ -216,7 +233,7 @@ void mm_addregion(FAR struct mm_heap_s *heap, FAR void *heapstart,
   heap->mm_heapend[idx]->size      = MM_SIZEOF_ALLOCNODE | MM_ALLOC_BIT |
                                      MM_PREVFREE_BIT;
   heap->mm_heapend[idx]->preceding = node->size;
-  MM_ADD_BACKTRACE(heap, heap->mm_heapend[idx]);
+  MM_RECORD(heap, heap->mm_heapend[idx]);
 
 #undef idx
 
@@ -295,6 +312,10 @@ mm_initialize_heap(FAR const struct mm_heap_config_s *config)
   memset(heap, 0, sizeof(struct mm_heap_s));
   heap->mm_nokasan = config->nokasan;
 
+#ifdef CONFIG_MM_TASK_HEAP
+  heap->mm_refs = 1;
+#endif
+
   /* Initialize the node array */
 
   for (i = 1; i < MM_NNODES; i++)
@@ -308,12 +329,15 @@ mm_initialize_heap(FAR const struct mm_heap_config_s *config)
    */
 
   nxmutex_init(&heap->mm_lock);
+#ifdef CONFIG_BUILD_KERNEL
+  nxmutex_init(&heap->mm_brklock);
+#endif
 
 #if defined(CONFIG_FS_PROCFS) && !defined(CONFIG_FS_PROCFS_EXCLUDE_MEMINFO)
 #  if defined(CONFIG_BUILD_FLAT) || defined(__KERNEL__)
   heap->mm_procfs.name = name;
   heap->mm_procfs.heap = heap;
-#    ifdef CONFIG_MM_BACKTRACE_DEFAULT
+#    ifdef CONFIG_MM_RECORD_STACK_DEFAULT
   heap->mm_procfs.backtrace = true;
 #    endif
 #  endif
@@ -333,28 +357,44 @@ mm_initialize_heap(FAR const struct mm_heap_config_s *config)
   return heap;
 }
 
+#ifdef CONFIG_MM_TASK_HEAP
+/****************************************************************************
+ * Name: mm_heap_ref
+ *
+ * Description:
+ *   Add a reference to a task heap and return the new count.
+ *
+ ****************************************************************************/
+
+unsigned int mm_heap_ref(FAR struct mm_heap_s *heap, int delta)
+{
+  return atomic_add(&heap->mm_refs, delta) + delta;
+}
+#endif
+
 #ifdef CONFIG_MM_HEAP_MEMPOOL
 FAR struct mm_heap_s *
 mm_initialize_pool(FAR const struct mm_heap_config_s *config,
-                   FAR const struct mempool_init_s *init)
-{
-  return mm_initialize_pool_initial(config, init, 0);
-}
-
-FAR struct mm_heap_s *
-mm_initialize_pool_initial(FAR const struct mm_heap_config_s *config,
-                           FAR const struct mempool_init_s *init,
-                           size_t initialsize)
+                   FAR const struct mm_pool_config_s *poolconfig)
 {
   FAR struct mm_heap_s *heap;
 #if CONFIG_MM_HEAP_MEMPOOL_THRESHOLD > 0
   size_t poolsize[MEMPOOL_NPOOLS];
-  struct mempool_init_s def;
+#endif
+  struct mm_pool_config_s def;
 
-  if (init == NULL)
+  if (poolconfig)
     {
-      /* Initialize the multiple mempool default parameter */
+      memcpy(&def, poolconfig, sizeof(struct mm_pool_config_s));
+    }
+  else
+    {
+      memset(&def, 0, sizeof(struct mm_pool_config_s));
+    }
 
+#if CONFIG_MM_HEAP_MEMPOOL_THRESHOLD > 0
+  if (def.poolsize == 0 || def.npools == 0)
+    {
       int i;
 
       for (i = 0; i < MEMPOOL_NPOOLS; i++)
@@ -362,14 +402,33 @@ mm_initialize_pool_initial(FAR const struct mm_heap_config_s *config,
           poolsize[i] = (i + 1 + MEMPOOL_SKIP) * MEMPOOL_STEP;
         }
 
-      def.poolsize        = poolsize;
-      def.npools          = MEMPOOL_NPOOLS;
-      def.threshold       = CONFIG_MM_HEAP_MEMPOOL_THRESHOLD;
-      def.chunksize       = CONFIG_MM_HEAP_MEMPOOL_CHUNK_SIZE;
-      def.expandsize      = CONFIG_MM_HEAP_MEMPOOL_EXPAND_SIZE;
-      def.dict_expendsize = CONFIG_MM_HEAP_MEMPOOL_DICTIONARY_EXPAND_SIZE;
+      def.poolsize = poolsize;
+      def.npools = MEMPOOL_NPOOLS;
+    }
 
-      init = &def;
+  if (def.threshold == 0)
+    {
+      def.threshold = CONFIG_MM_HEAP_MEMPOOL_THRESHOLD;
+    }
+
+  if (def.chunksize == 0)
+    {
+      def.chunksize = CONFIG_MM_HEAP_MEMPOOL_CHUNK_SIZE;
+    }
+
+  if (def.init_chunksize == 0)
+    {
+      def.init_chunksize = CONFIG_MM_HEAP_MEMPOOL_INIT_CHUNK_SIZE;
+    }
+
+  if (def.expandsize == 0)
+    {
+      def.expandsize = CONFIG_MM_HEAP_MEMPOOL_EXPAND_SIZE;
+    }
+
+  if (def.dict_expandsize == 0)
+    {
+      def.dict_expandsize = CONFIG_MM_HEAP_MEMPOOL_DICTIONARY_EXPAND_SIZE;
     }
 #endif
 
@@ -377,16 +436,15 @@ mm_initialize_pool_initial(FAR const struct mm_heap_config_s *config,
 
   /* Initialize the multiple mempool in heap */
 
-  if (init != NULL && init->poolsize != NULL && init->npools != 0)
+  heap->mm_threshold = def.threshold;
+  if (def.poolsize != NULL && def.npools != 0)
     {
-      heap->mm_threshold = init->threshold;
-      heap->mm_mpool     = mempool_multiple_init_initial(config->name,
-                               init->poolsize, init->npools,
-                               (mempool_multiple_alloc_t)mempool_memalign,
-                               (mempool_multiple_alloc_size_t)mm_malloc_size,
-                               (mempool_multiple_free_t)mm_free, heap,
-                               init->chunksize, init->expandsize,
-                               init->dict_expendsize, initialsize);
+      heap->mm_mpool = mempool_multiple_init(config->name,
+                                            &def,
+                                            mempool_memalign,
+                                            mempool_malloc_size,
+                                            mempool_free,
+                                            heap);
     }
 
   return heap;
@@ -430,10 +488,12 @@ void mm_uninitialize(FAR struct mm_heap_s *heap)
                              heap->mm_curused);
     }
 
-#if defined(CONFIG_FS_PROCFS) && !defined(CONFIG_FS_PROCFS_EXCLUDE_MEMINFO)
-#  if defined(CONFIG_BUILD_FLAT) || defined(__KERNEL__)
+#if defined(CONFIG_FS_PROCFS) && (defined(CONFIG_BUILD_FLAT) || \
+    defined(__KERNEL__)) && !defined(CONFIG_FS_PROCFS_EXCLUDE_MEMINFO)
   procfs_unregister_meminfo(&heap->mm_procfs);
-#  endif
 #endif
   nxmutex_destroy(&heap->mm_lock);
+#ifdef CONFIG_BUILD_KERNEL
+  nxmutex_destroy(&heap->mm_brklock);
+#endif
 }

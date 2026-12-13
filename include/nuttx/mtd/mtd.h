@@ -88,6 +88,16 @@
 #define MTDIOC_ISBAD        _MTDIOC(0x000e) /* IN: Erase block number
                                              * OUT: 0=A good block
                                              *      1=A bad block */
+#define MTDIOC_ECCTRAPEN    _MTDIOC(0x0010) /* IN:  Pointer to struct
+                                             *      mtd_ecc_traparea_s describing
+                                             *      the block range on which to
+                                             *      enable or disable ECC traps.
+                                             * OUT: None */
+#define MTDIOC_ECCTRAPDIS   _MTDIOC(0x0011) /* IN:  Pointer to struct
+                                             *      mtd_ecc_traparea_s describing
+                                             *      the block range on which to
+                                             *      enable or disable ECC traps.
+                                             * OUT: None */
 
 /* Macros to hide implementation */
 
@@ -169,6 +179,17 @@ struct mtd_erase_s
 {
   uint32_t startblock;  /* First block to be erased */
   uint32_t nblocks;     /* Number of blocks to be erased */
+};
+
+/* This structure describes a contiguous block range used by
+ * MTDIOC_ECCTRAPEN and MTDIOC_ECCTRAPDIS to enable or disable
+ * hardware ECC traps for the specified region.
+ */
+
+struct mtd_ecc_traparea_s
+{
+  off_t  startblock;      /* First block in the range */
+  size_t nblocks;         /* Number of blocks in the range */
 };
 
 /* This structure store the bad block information of a block */
@@ -657,6 +678,17 @@ FAR struct mtd_dev_s *gd25_initialize(FAR struct qspi_dev_s *qspi,
 FAR struct mtd_dev_s *gd25_initialize(FAR struct spi_dev_s *dev,
                                       uint32_t spi_devid);
 #endif
+
+/****************************************************************************
+ * Name: gd25x512me_initialize
+ *
+ * Description:
+ *   Create an initialized MTD device for a GD25X512ME octal SPI NOR flash.
+ *   The QSPI interface must support QSPIMEM_OCTALIO.
+ *
+ ****************************************************************************/
+
+FAR struct mtd_dev_s *gd25x512me_initialize(FAR struct qspi_dev_s *qspi);
 
 /****************************************************************************
  * Name: gd55_initialize

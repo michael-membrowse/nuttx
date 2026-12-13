@@ -100,7 +100,7 @@
  * Desc: Setup stack and jump to __el2_boot
  ****************************************************************************/
 
-#if CONFIG_SMP_NCPUS > 1
+#if CPU_SETSIZE > 1
   .global __cpu1_start
   .type   __cpu1_start, #function
 __cpu1_start:
@@ -108,7 +108,7 @@ __cpu1_start:
   b     __el2_boot
 #endif
 
-#if CONFIG_SMP_NCPUS > 2
+#if CPU_SETSIZE > 2
   .global __cpu2_start
   .type   __cpu2_start, #function
 __cpu2_start:
@@ -116,7 +116,7 @@ __cpu2_start:
   b     __el2_boot
 #endif
 
-#if CONFIG_SMP_NCPUS > 3
+#if CPU_SETSIZE > 3
   .global __cpu3_start
   .type   __cpu3_start, #function
 __cpu3_start:
@@ -124,8 +124,8 @@ __cpu3_start:
   b     __el2_boot
 #endif
 
-#if CONFIG_SMP_NCPUS > 4
-#  warn Need work for CONFIG_SMP_NCPUS > 4
+#if CPU_SETSIZE > 4
+#  warn Need work for CPU_SETSIZE > 4
   b     _cpux_wfi
 #endif
 
@@ -167,12 +167,12 @@ __el1_boot:
   cmp   r0, #1
   beq   __cpu1_boot
 
-#if CONFIG_SMP_NCPUS > 2
+#if CPU_SETSIZE > 2
   cmp   r0, #2
   beq   __cpu2_boot
 #endif
 
-#if CONFIG_SMP_NCPUS > 3
+#if CPU_SETSIZE > 3
   cmp   r0, #3
   beq   __cpu3_boot
 #endif
@@ -189,7 +189,7 @@ __el1_boot:
  *
  ****************************************************************************/
 
-#if CONFIG_SMP_NCPUS > 1
+#if CPU_SETSIZE > 1
 
 __cpu1_boot:
   /* Make sure that we are in SYS mode with IRQs and FIQs disabled */
@@ -199,7 +199,6 @@ __cpu1_boot:
   /* Set up the stack pointer and the CPU index */
 
   ldr   sp, .Lcpu1_stackpointer
-  sub   sp, sp, #XCPTCONTEXT_SIZE
   mov   r5, #1
 
   /* Then branch to the common startup logic (PC-relative) */
@@ -210,7 +209,7 @@ __cpu1_boot:
   .long .Lcpu1_stacktop
   .size __cpu1_start, .-__cpu1_start
 
-#if CONFIG_SMP_NCPUS > 2
+#if CPU_SETSIZE > 2
 
 __cpu2_boot:
   /* Make sure that we are in SYS mode with IRQs and FIQs disabled */
@@ -220,7 +219,6 @@ __cpu2_boot:
   /* Set up the stack pointer and the CPU index */
 
   ldr   sp, .Lcpu2_stackpointer
-  sub   sp, sp, #XCPTCONTEXT_SIZE
   mov   r5, #2
 
   /* Then branch to the common startup logic (PC-relative) */
@@ -231,7 +229,7 @@ __cpu2_boot:
   .long .Lcpu2_stacktop
   .size __cpu2_start, .-__cpu2_start
 
-#if CONFIG_SMP_NCPUS > 3
+#if CPU_SETSIZE > 3
 
 __cpu3_boot:
   /* Make sure that we are in SYS mode with IRQs and FIQs disabled */
@@ -241,7 +239,6 @@ __cpu3_boot:
   /* Set up the stack pointer and the CPU index */
 
   ldr   sp, .Lcpu3_stackpointer
-  sub   sp, sp, #XCPTCONTEXT_SIZE
   mov   r5, #3
 
   /* Then branch to the common startup logic (PC-relative) */
@@ -252,13 +249,13 @@ __cpu3_boot:
   .long .Lcpu3_stacktop
   .size __cpu3_start, .-__cpu3_start
 
-#if CONFIG_SMP_NCPUS > 4
-#  error This logic needs to extended for CONFIG_SMP_NCPUS > 4
+#if CPU_SETSIZE > 4
+#  error This logic needs to extended for CPU_SETSIZE > 4
 
-#endif /* CONFIG_SMP_NCPUS > 4 */
-#endif /* CONFIG_SMP_NCPUS > 3 */
-#endif /* CONFIG_SMP_NCPUS > 2 */
-#endif /* CONFIG_SMP_NCPUS > 1 */
+#endif /* CPU_SETSIZE > 4 */
+#endif /* CPU_SETSIZE > 3 */
+#endif /* CPU_SETSIZE > 2 */
+#endif /* CPU_SETSIZE > 1 */
 
 /****************************************************************************
  * Name: .Lcpu_start
@@ -348,7 +345,7 @@ __cpu3_boot:
 
   /* Set configured bits */
 
-#ifdef CONFIG_ARMV8R_ALIGNMENT_TRAP
+#ifdef CONFIG_ARM_ALIGNMENT_TRAP
   /* Alignment abort enable
    *
    *   SCTLR_A Bit 1:  Strict alignment enabled
@@ -357,7 +354,7 @@ __cpu3_boot:
   orr   r0, r0, #(SCTLR_A)
 #endif
 
-#ifdef CONFIG_ARMV8R_SCTLR_CCP15BEN
+#ifdef CONFIG_ARM_SCTLR_CCP15BEN
   /* Enable memory barriers
    *
    *  SCTLR_CCP15BEN Bit 5: CP15 barrier enable
@@ -375,7 +372,7 @@ __cpu3_boot:
   orr   r0, r0, #(SCTLR_V)
 #endif
 
-#ifdef CONFIG_ARMV8R_CACHE_ROUND_ROBIN
+#ifdef CONFIG_ARM_CACHE_ROUND_ROBIN
   /* Round Robin cache replacement
    *
    *   SCTLR_RR   Bit 14: Round-robin replacement strategy.
@@ -384,7 +381,7 @@ __cpu3_boot:
   orr   r0, r0, #(SCTLR_RR)
 #endif
 
-#ifdef CONFIG_ARMV8R_BACKGROUND_REGION
+#ifdef CONFIG_ARM_BACKGROUND_REGION
   /* Allow PL1 access to back region when MPU is enabled
    *
    *  SCTLR_BR Bit 17: Background Region bit
@@ -393,7 +390,7 @@ __cpu3_boot:
   orr   r0, r0, #(SCTLR_BR)
 #endif
 
-#ifdef CONFIG_ARMV8R_DIV0_FAULT
+#ifdef CONFIG_ARM_DIV0_FAULT
   /* Enable divide by zero faults
    *
    *   SCTLR_DZ Bit 19: Divide by Zero fault enable bit
@@ -402,7 +399,7 @@ __cpu3_boot:
   orr   r0, r0, #(SCTLR_DZ)
 #endif
 
-#ifdef CONFIG_ARMV8R_FAST_INTERRUPT
+#ifdef CONFIG_ARM_FAST_INTERRUPT
   /* Fast interrupts configuration enable bit
    *
    *   SCTLR_FI Bit 21: Fast interrupts configuration enable bit
@@ -411,7 +408,7 @@ __cpu3_boot:
   orr   r0, r0, #(SCTLR_FI)
 #endif
 
-#ifdef CONFIG_ARMV8R_IMPL_VECTORS
+#ifdef CONFIG_ARM_IMPL_VECTORS
   /* Implementation defined interrupt vectors
    *
    *   SCTLR_VE Bit 24: Interrupt Vectors Enable bit
@@ -429,7 +426,7 @@ __cpu3_boot:
   orr   r0, r0, #(SCTLR_EE)
 #endif
 
-#ifdef CONFIG_ARMV8R_NONMASKABLE_FIQ
+#ifdef CONFIG_ARM_NONMASKABLE_FIQ
   /* Non-maskable FIQ support
    *
    *   SCTLR_NMFI Bit 27: Non-maskable FIQ (NMFI) support
@@ -525,7 +522,7 @@ __cpu3_boot:
 .Lhypvectorstart:
   .long _hyp_vector_start
 .Lsysvectorstart:
-  .long _sys_vector_start
+  .long _vector_start
 
 /***************************************************************************
  * .noinit section data
@@ -533,7 +530,7 @@ __cpu3_boot:
 
   .section  .noinit, "aw"
 
-#if CONFIG_SMP_NCPUS > 1
+#if CPU_SETSIZE > 1
   .align  8
   .globl  g_cpu1_idlestack
   .type g_cpu1_idlestack, object
@@ -543,7 +540,7 @@ g_cpu1_idlestack:
 .Lcpu1_stacktop:
   .size g_cpu1_idlestack, .Lcpu1_stacktop-g_cpu1_idlestack
 
-#if CONFIG_SMP_NCPUS > 2
+#if CPU_SETSIZE > 2
   .align  8
   .globl  g_cpu2_idlestack
   .type g_cpu2_idlestack, object
@@ -553,7 +550,7 @@ g_cpu2_idlestack:
 .Lcpu2_stacktop:
   .size g_cpu2_idlestack, .Lcpu2_stacktop-g_cpu2_idlestack
 
-#if CONFIG_SMP_NCPUS > 3
+#if CPU_SETSIZE > 3
   .align  8
   .globl  g_cpu3_idlestack
   .type g_cpu3_idlestack, object
@@ -563,12 +560,12 @@ g_cpu3_idlestack:
 .Lcpu3_stacktop:
   .size g_cpu3_idlestack, .Lcpu3_stacktop-g_cpu3_idlestack
 
-#if CONFIG_SMP_NCPUS > 4
-#  error This logic needs to extended for CONFIG_SMP_NCPUS > 4
+#if CPU_SETSIZE > 4
+#  error This logic needs to extended for CPU_SETSIZE > 4
 
-#endif /* CONFIG_SMP_NCPUS > 4 */
-#endif /* CONFIG_SMP_NCPUS > 3 */
-#endif /* CONFIG_SMP_NCPUS > 2 */
-#endif /* CONFIG_SMP_NCPUS > 1 */
+#endif /* CPU_SETSIZE > 4 */
+#endif /* CPU_SETSIZE > 3 */
+#endif /* CPU_SETSIZE > 2 */
+#endif /* CPU_SETSIZE > 1 */
 #endif /* CONFIG_SMP */
   .end

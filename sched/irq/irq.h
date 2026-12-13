@@ -52,9 +52,13 @@ struct irq_info_s
   xcpt_t handler;    /* Address of the interrupt handler */
   FAR void *arg;     /* The argument provided to the interrupt handler. */
 #ifdef CONFIG_SCHED_IRQMONITOR
+  bool monitor;      /* Whether to collect timing statistics */
   clock_t start;     /* Time interrupt attached */
   clock_t time;      /* Maximum execution time on this IRQ */
-  uint32_t count;    /* Number of interrupts on this IRQ */
+  atomic_t count;    /* Number of interrupts on this IRQ */
+#  ifdef CONFIG_ARCH_IRQPRIO
+  atomic_t nests;    /* Number of preemptions by this IRQ */
+#  endif
 #endif
 };
 
@@ -96,7 +100,7 @@ extern volatile cpu_set_t g_cpu_irqset;
 
 /* Handles nested calls to enter_critical section from interrupt handlers */
 
-extern volatile uint8_t g_cpu_nestcount[CONFIG_SMP_NCPUS];
+extern volatile uint8_t g_cpu_nestcount[CPU_SETSIZE];
 #endif
 
 /****************************************************************************

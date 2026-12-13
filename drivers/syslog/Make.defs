@@ -52,7 +52,7 @@ ifeq ($(CONFIG_RAMLOG),y)
   CSRCS += ramlog.c
 
   ifneq ($(CONFIG_RAMLOG_BUFFER_SECTION),"")
-    CFLAGS += ${DEFINE_PREFIX}RAMLOG_BUFFER_SECTION=CONFIG_RAMLOG_BUFFER_SECTION
+    CFLAGS += ${DEFINE_PREFIX}RAMLOG_BUFFER_SECTION
   endif
 endif
 
@@ -101,6 +101,14 @@ endif
 
 ifeq ($(CONFIG_SYSLOG_STREAM),y)
   CSRCS += syslog_stream.c
+endif
+
+ifeq ($(CONFIG_SYSLOG_ITM),y)
+  CSRCS += syslog_itmchannel.c
+endif
+
+ifeq ($(CONFIG_SYSLOG_NETDEV),y)
+  CSRCS += syslog_netdev.c
 endif
 
 # (Add other SYSLOG drivers here)

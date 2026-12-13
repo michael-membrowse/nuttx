@@ -108,9 +108,6 @@ static ssize_t memdump_write(FAR struct file *filep, FAR const char *buffer,
 #endif
 static ssize_t meminfo_read(FAR struct file *filep, FAR char *buffer,
                             size_t buflen);
-static int     meminfo_dup(FAR const struct file *oldp,
-                           FAR struct file *newp);
-static int     meminfo_stat(FAR const char *relpath, FAR struct stat *buf);
 
 /****************************************************************************
  * Public Data
@@ -126,14 +123,6 @@ const struct procfs_operations g_meminfo_operations =
   meminfo_open,   /* open */
   meminfo_close,  /* close */
   meminfo_read,   /* read */
-  NULL,           /* write */
-  NULL,           /* poll */
-  meminfo_dup,    /* dup */
-  NULL,           /* opendir */
-  NULL,           /* closedir */
-  NULL,           /* readdir */
-  NULL,           /* rewinddir */
-  meminfo_stat    /* stat */
 };
 
 #ifndef CONFIG_FS_PROCFS_EXCLUDE_MEMDUMP
@@ -143,17 +132,12 @@ const struct procfs_operations g_memdump_operations =
   meminfo_close,  /* close */
   memdump_read,   /* read */
   memdump_write,  /* write */
-  NULL,           /* poll */
-  meminfo_dup,    /* dup */
-  NULL,           /* opendir */
-  NULL,           /* closedir */
-  NULL,           /* readdir */
-  NULL,           /* rewinddir */
-  meminfo_stat    /* stat */
 };
 #endif
 
-static FAR struct procfs_meminfo_entry_s *g_procfs_meminfo = NULL;
+static DEFINE_PER_CPU_BSS_BMP(FAR struct procfs_meminfo_entry_s *,
+                              g_procfs_meminfo);
+#define g_procfs_meminfo this_cpu_var_bmp(g_procfs_meminfo)
 
 /****************************************************************************
  * Private Functions
@@ -441,11 +425,14 @@ static ssize_t memdump_read(FAR struct file *filep, FAR char *buffer,
 #if CONFIG_MM_HEAP_BIGGEST_COUNT > 0
                   "/biggest"
 #endif
-#if CONFIG_MM_BACKTRACE > 0
+#ifdef CONFIG_MM_RECORD_STACK
                   "/on/off"
 #endif
-#if CONFIG_MM_BACKTRACE >= 0
-                 "/leak/pid> <seqmin> <seqmax"
+#ifdef CONFIG_MM_RECORD_PID
+                 "/leak/pid"
+#endif
+#ifdef CONFIG_MM_RECORD_SEQNO
+                 "> <seqmin> <seqmax"
 #endif
                  ">\n"
                  "used: dump all allocated node\n"
@@ -457,16 +444,16 @@ static ssize_t memdump_read(FAR struct file *filep, FAR char *buffer,
 #if CONFIG_MM_HEAP_BIGGEST_COUNT > 0
                   "biggest: dump allocated top n node\n"
 #endif
-#if CONFIG_MM_BACKTRACE > 0
+#ifdef CONFIG_MM_RECORD_STACK
                  "on/off: set backtrace enabled state\n"
 #endif
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
                  "leak: dump all leaked node\n"
                  "pid: dump pid allocated node\n"
-#  ifdef CONFIG_MM_BACKTRACE_SEQNO
+#endif
+#ifdef CONFIG_MM_RECORD_SEQNO
                  "The current sequence number %lu\n",
                  g_mm_seqno
-#  endif
 #endif
                  );
 
@@ -490,13 +477,13 @@ static ssize_t memdump_write(FAR struct file *filep, FAR const char *buffer,
   struct mm_memdump_s dump =
     {
       PID_MM_ALLOC,
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_SEQNO
       0,
       ULONG_MAX
 #endif
     };
 
-#if CONFIG_MM_BACKTRACE >= 0
+#if defined(CONFIG_MM_RECORD_SEQNO) || defined(CONFIG_MM_RECORD_PID)
   FAR char *p;
 #endif
 
@@ -507,7 +494,7 @@ static ssize_t memdump_write(FAR struct file *filep, FAR const char *buffer,
   procfile = filep->f_priv;
   DEBUGASSERT(procfile);
 
-#if CONFIG_MM_BACKTRACE > 0
+#ifdef CONFIG_MM_RECORD_STACK
   if (strcmp(buffer, "on") == 0)
     {
       for (entry = g_procfs_meminfo; entry != NULL; entry = entry->next)
@@ -533,7 +520,7 @@ static ssize_t memdump_write(FAR struct file *filep, FAR const char *buffer,
       case 'u':
         dump.pid = PID_MM_ALLOC;
 
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_SEQNO
         p = (FAR char *)buffer + 4;
         goto dump;
 #endif
@@ -542,18 +529,20 @@ static ssize_t memdump_write(FAR struct file *filep, FAR const char *buffer,
       case 'f':
         dump.pid = PID_MM_FREE;
 
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_SEQNO
         p = (FAR char *)buffer + 4;
         goto dump;
 #endif
         break;
 
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
       case 'l':
         dump.pid = PID_MM_LEAK;
 
+#  ifdef CONFIG_MM_RECORD_SEQNO
         p = (FAR char *)buffer + 4;
         goto dump;
+#  endif
         break;
 #endif
 
@@ -561,7 +550,7 @@ static ssize_t memdump_write(FAR struct file *filep, FAR const char *buffer,
       case 'm':
         dump.pid = PID_MM_MEMPOOL;
 
-#  if CONFIG_MM_BACKTRACE >= 0
+#  ifdef CONFIG_MM_RECORD_SEQNO
         p = (FAR char *)buffer + 7;
         goto dump;
 #  endif
@@ -571,7 +560,7 @@ static ssize_t memdump_write(FAR struct file *filep, FAR const char *buffer,
 #if CONFIG_MM_HEAP_BIGGEST_COUNT > 0
       case 'b':
         dump.pid = PID_MM_BIGGEST;
-#  if CONFIG_MM_BACKTRACE >= 0
+#  ifdef CONFIG_MM_RECORD_SEQNO
         p = (FAR char *)buffer + 7;
         goto dump;
 #  endif
@@ -580,14 +569,14 @@ static ssize_t memdump_write(FAR struct file *filep, FAR const char *buffer,
 
       case 'o':
         dump.pid = PID_MM_ORPHAN;
-#  if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_SEQNO
         p = (FAR char *)buffer + 6;
         goto dump;
-#  endif
+#endif
         break;
 
-#if CONFIG_MM_BACKTRACE >= 0
       default:
+#ifdef CONFIG_MM_RECORD_PID
         if (!isdigit(buffer[0]))
           {
             return buflen;
@@ -598,7 +587,11 @@ static ssize_t memdump_write(FAR struct file *filep, FAR const char *buffer,
           {
             break;
           }
+#else
+        return buflen;
+#endif
 
+#ifdef CONFIG_MM_RECORD_SEQNO
 dump:
         dump.seqmin = strtoul(p + 1, &p, 0);
         if (!isdigit(*(p + 1)))
@@ -625,62 +618,6 @@ dump:
   return buflen;
 }
 #endif
-
-/****************************************************************************
- * Name: meminfo_dup
- *
- * Description:
- *   Duplicate open file data in the new file structure.
- *
- ****************************************************************************/
-
-static int meminfo_dup(FAR const struct file *oldp, FAR struct file *newp)
-{
-  FAR struct meminfo_file_s *oldattr;
-  FAR struct meminfo_file_s *newattr;
-
-  finfo("Dup %p->%p\n", oldp, newp);
-
-  /* Recover our private data from the old struct file instance */
-
-  oldattr = (FAR struct meminfo_file_s *)oldp->f_priv;
-  DEBUGASSERT(oldattr);
-
-  /* Allocate a new container to hold the task and attribute selection */
-
-  newattr = (FAR struct meminfo_file_s *)
-    fs_heap_malloc(sizeof(struct meminfo_file_s));
-  if (!newattr)
-    {
-      ferr("ERROR: Failed to allocate file attributes\n");
-      return -ENOMEM;
-    }
-
-  /* The copy the file attributes from the old attributes to the new */
-
-  memcpy(newattr, oldattr, sizeof(struct meminfo_file_s));
-
-  /* Save the new attributes in the new file structure */
-
-  newp->f_priv = (FAR void *)newattr;
-  return OK;
-}
-
-/****************************************************************************
- * Name: meminfo_stat
- *
- * Description: Return information about a file or directory
- *
- ****************************************************************************/
-
-static int meminfo_stat(FAR const char *relpath, FAR struct stat *buf)
-{
-  /* "meminfo" is the name for a read-only file */
-
-  memset(buf, 0, sizeof(struct stat));
-  buf->st_mode = S_IFREG | S_IROTH | S_IRGRP | S_IRUSR;
-  return OK;
-}
 
 /****************************************************************************
  * Public Functions

@@ -45,9 +45,11 @@
 #define PP502X_CLOCK_SOURCE_OFFSET  0x0020  /* Clock source select */
 #define PP502X_PLL_CONTROL_OFFSET   0x0034  /* PLL control */
 #define PP502X_PLL_STATUS_OFFSET    0x003c  /* PLL status */
+#define PP502X_I2C_CLKDIV_OFFSET    0x00a4  /* I2C clock divider */
 
 #define PP502X_DEV_INIT2_OFFSET     0x0020  /* Device init 2 */
 #define PP502X_DEV_TIMING1_OFFSET   0x0034  /* Bus timing */
+#define PP502X_GPO32_VAL_OFFSET     0x0080  /* GPO32 output value */
 #define PP502X_GPO32_ENABLE_OFFSET  0x0084  /* GPO32 output enable */
 #define PP502X_SER_PINMUX_OFFSET    0x008c  /* UART pin routing */
 
@@ -65,10 +67,13 @@
 #define PP502X_PLL_CONTROL      (PP502X_DEVCTL_BASE + \
                                  PP502X_PLL_CONTROL_OFFSET)
 #define PP502X_PLL_STATUS       (PP502X_DEVCTL_BASE + PP502X_PLL_STATUS_OFFSET)
+#define PP502X_I2C_CLKDIV       (PP502X_DEVCTL_BASE + \
+                                 PP502X_I2C_CLKDIV_OFFSET)
 
 #define PP502X_DEV_INIT2        (PP502X_SYSCFG_BASE + PP502X_DEV_INIT2_OFFSET)
 #define PP502X_DEV_TIMING1      (PP502X_SYSCFG_BASE + \
                                  PP502X_DEV_TIMING1_OFFSET)
+#define PP502X_GPO32_VAL        (PP502X_SYSCFG_BASE + PP502X_GPO32_VAL_OFFSET)
 #define PP502X_GPO32_ENABLE     (PP502X_SYSCFG_BASE + \
                                  PP502X_GPO32_ENABLE_OFFSET)
 #define PP502X_SER_PINMUX       (PP502X_SYSCFG_BASE + \
@@ -95,6 +100,7 @@
 /* DEV_RS and DEV_EN */
 
 #define PP502X_DEV_SER0         (1 << 6)   /* UART 0 */
+#define PP502X_DEV_I2C          (1 << 12)  /* I2C */
 
 /* DEV_INIT2 */
 

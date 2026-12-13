@@ -71,7 +71,7 @@
  * in some additional domain selection support.
  */
 
-#if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
+#if defined(CONFIG_NET_IPv4) || defined(CONFIG_NET_IPv6)
 #  define NEED_IPDOMAIN_SUPPORT 1
 #endif
 
@@ -89,10 +89,6 @@
  * Private Function Prototypes
  ****************************************************************************/
 
-#ifdef NEED_IPDOMAIN_SUPPORT
-static inline void sendto_ipselect(FAR struct net_driver_s *dev,
-                                   FAR struct udp_conn_s *conn);
-#endif
 static int sendto_next_transfer(FAR struct udp_conn_s *conn);
 static uint32_t sendto_eventhandler(FAR struct net_driver_s *dev,
                                     FAR void *pvpriv, uint32_t flags);
@@ -181,50 +177,6 @@ static void sendto_writebuffer_release(FAR struct udp_conn_s *conn,
   udp_sendbuffer_notify(conn);
 #endif /* CONFIG_NET_SEND_BUFSIZE */
 }
-
-/****************************************************************************
- * Name: sendto_ipselect
- *
- * Description:
- *   If both IPv4 and IPv6 support are enabled, then we will need to select
- *   which one to use when generating the outgoing packet.  If only one
- *   domain is selected, then the setup is already in place and we need do
- *   nothing.
- *
- * Input Parameters:
- *   dev   - The structure of the network driver that caused the event
- *   conn  - The UDP connection of interest
- *
- * Returned Value:
- *   None
- *
- * Assumptions:
- *   The network is locked
- *
- ****************************************************************************/
-
-#ifdef NEED_IPDOMAIN_SUPPORT
-static inline void sendto_ipselect(FAR struct net_driver_s *dev,
-                                   FAR struct udp_conn_s *conn)
-{
-  /* Which domain the socket support */
-
-  if (conn->domain == PF_INET ||
-      (conn->domain == PF_INET6 &&
-       ip6_is_ipv4addr((FAR struct in6_addr *)conn->u.ipv6.raddr)))
-    {
-      /* Select the IPv4 domain */
-
-      udp_ipv4_select(dev);
-    }
-  else /* if (conn->domain == PF_INET6) */
-    {
-      /* Select the IPv6 domain */
-
-      udp_ipv6_select(dev);
-    }
-}
-#endif
 
 /****************************************************************************
  * Name: sendto_next_transfer
@@ -355,12 +307,24 @@ static int sendto_next_transfer(FAR struct udp_conn_s *conn)
   conn->sndcb->priv  = (FAR void *)conn;
   conn->sndcb->event = sendto_eventhandler;
 
-  /* Notify the device driver of the availability of TX data */
-
-  netdev_txnotify_dev(dev, UDP_POLL);
-
 out:
-  conn_dev_unlock(&conn->sconn, dev);
+
+  /* Release s_lock first but keep d_lock.  d_txavail may synchronously
+   * run devif_poll which acquires udp_conn_list_lock.  The RX path
+   * acquires locks in the opposite order (conn_list_lock -> s_lock),
+   * so calling d_txavail while holding s_lock would create an ABBA
+   * deadlock.  Keeping d_lock ensures d_polltype is updated atomically
+   * with respect to devif_poll which clears it under the same lock.
+   */
+
+  conn_unlock(&conn->sconn);
+
+  if (ret == OK)
+    {
+      netdev_txnotify(dev, UDP_POLL);
+    }
+
+  netdev_unlock(dev);
   conn_lock(&conn->sconn);
 
   return ret;
@@ -495,7 +459,7 @@ static uint32_t sendto_eventhandler(FAR struct net_driver_s *dev,
        * place and we need do nothing.
        */
 
-      sendto_ipselect(dev, conn);
+      udp_ip_select(dev, conn);
 #endif
 
       /* Free the write buffer at the head of the queue and attempt to
@@ -665,7 +629,7 @@ ssize_t psock_udp_sendto(FAR struct socket *psock, FAR const void *buf,
       return -EDESTADDRREQ;
     }
 
-#if defined(CONFIG_NET_ARP_SEND) || defined(CONFIG_NET_ICMPv6_NEIGHBOR)
+#if defined(CONFIG_NET_ARP_SEND) || defined(CONFIG_NET_NEIGHBOR_SEND)
 #ifdef CONFIG_NET_ARP_SEND
   /* Assure the IPv4 destination address maps to a valid MAC address in
    * the ARP table.
@@ -708,7 +672,7 @@ ssize_t psock_udp_sendto(FAR struct socket *psock, FAR const void *buf,
     }
 #endif /* CONFIG_NET_ARP_SEND */
 
-#ifdef CONFIG_NET_ICMPv6_NEIGHBOR
+#ifdef CONFIG_NET_NEIGHBOR_SEND
   /* Assure the IPv6 destination address maps to a valid MAC address in
    * the neighbor table.
    */
@@ -745,10 +709,10 @@ ssize_t psock_udp_sendto(FAR struct socket *psock, FAR const void *buf,
 
       if (!net_ipv6addr_cmp(destipaddr, g_ipv6_unspecaddr))
         {
-          ret = icmpv6_neighbor(NULL, destipaddr);
+          ret = neighbor_send(NULL, destipaddr);
         }
     }
-#endif /* CONFIG_NET_ICMPv6_NEIGHBOR */
+#endif /* CONFIG_NET_NEIGHBOR_SEND */
 
   /* Did we successfully get the address mapping? */
 
@@ -757,7 +721,7 @@ ssize_t psock_udp_sendto(FAR struct socket *psock, FAR const void *buf,
       nerr("ERROR: Not reachable\n");
       return ret;
     }
-#endif /* CONFIG_NET_ARP_SEND || CONFIG_NET_ICMPv6_NEIGHBOR */
+#endif /* CONFIG_NET_ARP_SEND || CONFIG_NET_NEIGHBOR_SEND */
 
   nonblock = _SS_ISNONBLOCK(conn->sconn.s_flags) ||
                             (flags & MSG_DONTWAIT) != 0;

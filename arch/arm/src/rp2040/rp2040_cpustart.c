@@ -68,7 +68,7 @@
 
 static volatile bool g_core1_boot;
 
-extern int rp2040_smp_call_handler(int irq, void *c, void *arg);
+extern int rp2040_cpu_call_handler(int irq, void *c, void *arg);
 
 /****************************************************************************
  * Private Functions
@@ -112,12 +112,16 @@ static int fifo_comm(uint32_t msg)
   uint32_t rcv;
 
   while (!(getreg32(RP2040_SIO_FIFO_ST) & RP2040_SIO_FIFO_ST_RDY))
-    ;
+    {
+    }
+
   putreg32(msg, RP2040_SIO_FIFO_WR);
   __asm__ volatile ("sev");
 
   while (!(getreg32(RP2040_SIO_FIFO_ST) & RP2040_SIO_FIFO_ST_VLD))
-    __asm__ volatile ("wfe");
+    {
+      __asm__ volatile ("wfe");
+    }
 
   rcv = getreg32(RP2040_SIO_FIFO_RD);
 
@@ -152,8 +156,8 @@ static void core1_boot(void)
 
   /* Enable inter-processor FIFO interrupt */
 
-  irq_attach(RP2040_SMP_CALL_PROC1, rp2040_smp_call_handler, NULL);
-  up_enable_irq(RP2040_SMP_CALL_PROC1);
+  irq_attach(RP2040_CPU_CALL_PROC1, rp2040_cpu_call_handler, NULL);
+  up_enable_irq(RP2040_CPU_CALL_PROC1);
 
   g_core1_boot = true;
 
@@ -187,11 +191,11 @@ static void core1_boot(void)
  *   initialized.
  *
  *   The OS initialization logic calls this function repeatedly until each
- *   CPU has been started, 1 through (CONFIG_SMP_NCPUS-1).
+ *   CPU has been started, 1 through (CPU_SETSIZE-1).
  *
  * Input Parameters:
  *   cpu - The index of the CPU being started.  This will be a numeric
- *         value in the range of one to (CONFIG_SMP_NCPUS-1).
+ *         value in the range of one to (CPU_SETSIZE-1).
  *         (CPU 0 is already active)
  *
  * Returned Value:
@@ -217,7 +221,9 @@ int up_cpu_start(int cpu)
 
   setbits_reg32(RP2040_PSM_PROC1, RP2040_PSM_FRCE_OFF);
   while (!(getreg32(RP2040_PSM_FRCE_OFF) & RP2040_PSM_PROC1))
-    ;
+    {
+    }
+
   clrbits_reg32(RP2040_PSM_PROC1, RP2040_PSM_FRCE_OFF);
 
   /* Send initial VTOR, MSP, PC for Core 1 boot */
@@ -246,8 +252,8 @@ int up_cpu_start(int cpu)
 
   /* Enable inter-processor FIFO interrupt */
 
-  irq_attach(RP2040_SMP_CALL_PROC0, rp2040_smp_call_handler, NULL);
-  up_enable_irq(RP2040_SMP_CALL_PROC0);
+  irq_attach(RP2040_CPU_CALL_PROC0, rp2040_cpu_call_handler, NULL);
+  up_enable_irq(RP2040_CPU_CALL_PROC0);
 
   while (!g_core1_boot);
 

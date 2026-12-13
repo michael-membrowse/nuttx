@@ -35,8 +35,11 @@
 #  include <sys/types.h>
 #  include <stdbool.h>
 #  include <stdint.h>
-#  if defined(CONFIG_SIM_NETDEV_TAP)
+#  ifdef CONFIG_SIM_NETDEV_TAP
 #    include <netinet/in.h>
+#  endif
+#  ifdef CONFIG_SIM_ASAN
+#    include <sanitizer/common_interface_defs.h>
 #  endif
 #endif
 
@@ -54,8 +57,17 @@
 #  define SIM_RPTUN_NOBOOT (0 << 1)  /* As the master but not boot the slave */
 #endif
 
-#ifndef CONFIG_SMP_NCPUS
-#  define CONFIG_SMP_NCPUS 1
+/* The host side objects (sim_host*.c) are built against the host headers,
+ * so the CPU_SETSIZE from NuttX's sys/types.h is out of reach.  config.h
+ * is available, so repeat the same rule here.
+ */
+
+#ifndef CPU_SETSIZE
+#  ifdef CONFIG_SMP
+#    define CPU_SETSIZE CONFIG_NCPUS
+#  else
+#    define CPU_SETSIZE 1
+#  endif
 #endif
 
 #ifndef CONFIG_SIM_NETDEV_NUMBER
@@ -98,7 +110,7 @@
 #define sim_saveusercontext(saveregs, ret)                      \
     do                                                          \
       {                                                         \
-        irqstate_t flags = up_irq_flags();                      \
+        irqstate_t flags = host_irq_flags();                    \
         xcpt_reg_t *env = saveregs;                             \
         uint32_t *val = (uint32_t *)&env[JB_FLAG];              \
                                                                 \
@@ -110,7 +122,8 @@
       }                                                         \
     while (0)
 
-#define sim_fullcontextrestore(restoreregs)                     \
+#ifdef CONFIG_SIM_ASAN
+#  define sim_fullcontextrestore(restoreregs)                   \
     do                                                          \
       {                                                         \
         xcpt_reg_t *env = restoreregs;                          \
@@ -123,22 +136,50 @@
       }                                                         \
     while (0)
 
-#define host_uninterruptible(func, ...)                         \
-    ({                                                          \
-        uint64_t flags_ = up_irq_save();                        \
-        typeof(func(__VA_ARGS__)) ret_ = func(__VA_ARGS__);     \
-        up_irq_restore(flags_);                                 \
-        ret_;                                                   \
-    })
-
-#define host_uninterruptible_no_return(func, ...)               \
+#  define sim_asan_start_switch(tcb)                            \
     do                                                          \
       {                                                         \
-        uint64_t flags_ = up_irq_save();                        \
-        func(__VA_ARGS__);                                      \
-        up_irq_restore(flags_);                                 \
+        void *__fake;                                           \
+        __sanitizer_start_switch_fiber(&__fake,                 \
+                                       (tcb)->stack_base_ptr,   \
+                                       (tcb)->adj_stack_size);  \
       }                                                         \
     while (0)
+
+#  define sim_asan_finish_switch()                              \
+    __sanitizer_finish_switch_fiber(NULL, NULL, NULL)
+#else
+#  define sim_fullcontextrestore(restoreregs)                   \
+    do                                                          \
+      {                                                         \
+        xcpt_reg_t *env = restoreregs;                          \
+        uint32_t *flags = (uint32_t *)&env[JB_FLAG];            \
+                                                                \
+        up_irq_restore(((uint64_t)flags[1] << 32) | flags[0]);  \
+                                                                \
+        host_errno_set(env[JB_ERRNO]);                          \
+        longjmp(env, 1);                                        \
+      }                                                         \
+    while (0)
+
+#  define sim_asan_start_switch(tcb)
+#  define sim_asan_finish_switch()
+#endif
+
+void host_irq_restore(uint64_t flags);
+
+static inline void host_uninterruptible_cleanup(uint64_t *flags)
+{
+  host_irq_restore(*flags);
+}
+
+#define host_uninterruptible(func, ...)                         \
+    ({                                                          \
+        uint64_t flags_ __attribute__((cleanup(                 \
+            host_uninterruptible_cleanup))) = host_irq_save();  \
+        (void)flags_;                                           \
+        func(__VA_ARGS__);                                      \
+    })
 
 /* File System Definitions **************************************************/
 
@@ -192,8 +233,10 @@ extern struct kwork_wqueue_s *g_work_queue;
  * Public Function Prototypes
  ****************************************************************************/
 
-uint64_t up_irq_save(void);
-void up_irq_restore(uint64_t flags);
+uint64_t host_irq_flags(void);
+uint64_t host_irq_save(void);
+void host_enable_irq(int irq);
+void host_disable_irq(int irq);
 
 /* Context switching */
 
@@ -214,6 +257,7 @@ void host_irqinitialize(void);
 /* sim_hostmisc.c ***********************************************************/
 
 void host_abort(int status);
+void host_reset(int status);
 int  host_backtrace(void** array, int size);
 int  host_system(char *buf, size_t len, const char *fmt, ...);
 
@@ -306,8 +350,8 @@ int  host_uart_puts(int fd, const char *buf, size_t size);
 int  host_uart_gets(int fd, char *buf, size_t size);
 bool host_uart_checkin(int fd);
 bool host_uart_checkout(int fd);
-int  host_uart_setcflag(int fd, unsigned int cflag);
-int  host_uart_getcflag(int fd, unsigned int *cflag);
+int  host_uart_setattr(int fd, unsigned int cflag, unsigned int speed);
+int  host_uart_getattr(int fd, unsigned int *cflag, unsigned int *speed);
 void host_printf(const char *fmt, ...);
 
 /* sim_deviceimage.c ********************************************************/
@@ -528,6 +572,8 @@ void sim_stack_color(void *stackbase, size_t nbytes);
 #ifdef CONFIG_SIM_GPIOCHIP
 struct ioexpander_dev_s *sim_gpiochip_initialize(const char *path);
 #endif
+
+int sim_main(int argc, char **argv, char **envp);
 
 #endif /* __ASSEMBLY__ */
 #endif /* __ARCH_SIM_SRC_SIM_INTERNAL_H */

@@ -207,13 +207,13 @@ struct smp_isolation_data_s
   volatile spinlock_t cpu_wait;
   volatile spinlock_t cpu_pause;
   volatile spinlock_t cpu_resume;
-  struct smp_call_data_s call_data;
+  struct cpu_call_data_s call_data;
 };
 
 struct smp_isolation_s
 {
   int isolated_cpuid;
-  struct smp_isolation_data_s cpu_data[CONFIG_SMP_NCPUS];
+  struct smp_isolation_data_s cpu_data[CPU_SETSIZE];
 };
 #endif
 
@@ -344,7 +344,7 @@ static void init_smp_isolation(struct smp_isolation_s *const data)
   struct smp_isolation_data_s *cpu_data;
   int cpuid;
 
-  for (cpuid = 0; cpuid < CONFIG_SMP_NCPUS; cpuid++)
+  for (cpuid = 0; cpuid < CPU_SETSIZE; cpuid++)
     {
       cpu_data = &data->cpu_data[cpuid];
       spin_lock_init(&cpu_data->cpu_wait);
@@ -372,7 +372,7 @@ static void enter_smp_isolation(struct smp_isolation_s *const data)
 
   data->isolated_cpuid = this_cpu();
 
-  for (other_cpuid = 0; other_cpuid < CONFIG_SMP_NCPUS; other_cpuid++)
+  for (other_cpuid = 0; other_cpuid < CPU_SETSIZE; other_cpuid++)
     {
       cpu_data = &data->cpu_data[other_cpuid];
 
@@ -382,15 +382,15 @@ static void enter_smp_isolation(struct smp_isolation_s *const data)
           spin_lock(&cpu_data->cpu_pause);
           spin_unlock(&cpu_data->cpu_resume);
 
-          nxsched_smp_call_init(&cpu_data->call_data, pause_cpu_handler,
+          nxsched_cpu_call_init(&cpu_data->call_data, pause_cpu_handler,
                                 cpu_data);
-          nxsched_smp_call_single_async(other_cpuid, &cpu_data->call_data);
+          nxsched_cpu_call_single_async(other_cpuid, &cpu_data->call_data);
         }
     }
 
   /* Wait until every other CPU has actually parked */
 
-  for (other_cpuid = 0; other_cpuid < CONFIG_SMP_NCPUS; other_cpuid++)
+  for (other_cpuid = 0; other_cpuid < CPU_SETSIZE; other_cpuid++)
     {
       cpu_data = &data->cpu_data[other_cpuid];
 
@@ -411,7 +411,7 @@ static void leave_smp_isolation(struct smp_isolation_s *const data)
   struct smp_isolation_data_s *cpu_data;
   int other_cpuid;
 
-  for (other_cpuid = 0; other_cpuid < CONFIG_SMP_NCPUS; other_cpuid++)
+  for (other_cpuid = 0; other_cpuid < CPU_SETSIZE; other_cpuid++)
     {
       cpu_data = &data->cpu_data[other_cpuid];
 
@@ -421,7 +421,7 @@ static void leave_smp_isolation(struct smp_isolation_s *const data)
         }
     }
 
-  for (other_cpuid = 0; other_cpuid < CONFIG_SMP_NCPUS; other_cpuid++)
+  for (other_cpuid = 0; other_cpuid < CPU_SETSIZE; other_cpuid++)
     {
       cpu_data = &data->cpu_data[other_cpuid];
 

@@ -327,6 +327,14 @@ int rzv2h_bringup(void)
     {
       syslog(LOG_ERR, "ERROR: board_rptun_initialize() failed: %d\n",
              ret);
+    }
+#endif
+
+#ifdef CONFIG_RZV2H_SPI_B
+  ret = board_spi_initialize();
+  if (ret < 0)
+    {
+      syslog(LOG_ERR, "ERROR: board_spi_initialize() failed: %d\n", ret);
       return ret;
     }
 #endif
@@ -413,6 +421,15 @@ int rzv2h_bringup(void)
   if (ret < 0)
     {
       syslog(LOG_ERR, "ERROR: GBETH initialization failed: %d\n", ret);
+      return ret;
+    }
+#endif
+
+#ifdef CONFIG_RZV2H_ADC
+  ret = rzv2h_adc_setup();
+  if (ret < 0)
+    {
+      syslog(LOG_ERR, "ERROR: rzv2h_adc_setup() failed: %d\n", ret);
       return ret;
     }
 #endif

@@ -31,7 +31,9 @@ tool for monitoring sensor activity at runtime.
     sensors/adxl372.rst
     sensors/aht10.rst
     sensors/ak09912.rst
+    sensors/iis3dwb10is.rst
     sensors/lsm330.rst
+    sensors/max31865.rst
     sensors/mcp9600.rst
     sensors/mpl115a.rst
     sensors/mpu6050.rst

@@ -43,11 +43,14 @@
  ****************************************************************************/
 
 #define MEMPOOL_HEADER_SIZE        (sizeof(sq_entry_t) + \
-                                    CONFIG_MM_NODE_GUARDSIZE)
+                                    (size_t)CONFIG_MM_NODE_GUARDSIZE)
 
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD
+#  define MEMPOOL_RECORD_SIZE         (ALIGN_UP( \
+                                       sizeof(struct mempool_record_s), \
+                                       MM_ALIGN))
 #  define MEMPOOL_REALBLOCKSIZE(s) (ALIGN_UP((s) + \
-                                    sizeof(struct mempool_backtrace_s), \
+                                    MEMPOOL_RECORD_SIZE, \
                                     MM_ALIGN))
 #else
 #  define MEMPOOL_REALBLOCKSIZE(s) (s)
@@ -108,7 +111,7 @@ struct mempool_procfs_entry_s
 {
   FAR const char *name;
   FAR struct mempool_procfs_entry_s *next;
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_STACK
 
   /* This is dynamic control flag whether to turn on backtrace in the heap,
    * you can set it by /proc/mempool.
@@ -151,18 +154,22 @@ struct mempool_s
 #endif
 };
 
-#if CONFIG_MM_BACKTRACE >= 0
-struct mempool_backtrace_s
+#ifdef CONFIG_MM_RECORD
+struct mempool_record_s
 {
   unsigned int magic; /* The guard byte, mark is alloc / free, and check
                        * if there is any out of bounds.
                        */
+#  ifdef CONFIG_MM_RECORD_PID
   pid_t pid;
-#  ifdef CONFIG_MM_BACKTRACE_SEQNO
+  pid_t freepid;
+#  endif
+#  ifdef CONFIG_MM_RECORD_SEQNO
   unsigned long seqno; /* The sequence of memory malloc */
 #  endif
-#  if CONFIG_MM_BACKTRACE > 0
-  FAR void *backtrace[CONFIG_MM_BACKTRACE];
+#  ifdef CONFIG_MM_RECORD_STACK
+  FAR void *stack;
+  FAR void *freestack;
 #  endif
 };
 #endif
@@ -395,15 +402,11 @@ void mempool_procfs_unregister(FAR struct mempool_procfs_entry_s *entry);
  *
  * Input Parameters:
  *   name            - The name of memory pool.
- *   poolsize        - The block size array for pools in multiples pool.
- *   npools          - How many pools in multiples pool.
+ *   config          - The mempool config info.
  *   alloc           - The alloc memory function for multiples pool.
  *   alloc_size      - Get the address size of the alloc function.
  *   free            - The free memory function for multiples pool.
  *   arg             - The alloc & free memory functions used arg.
- *   chunksize       - The multiples pool chunk size.
- *   expandsize      - The expend memory for all pools in multiples pool.
- *   dict_expendsize - The expend size for multiple dictnoary.
  * Returned Value:
  *   Return an initialized multiple pool pointer on success,
  *   otherwise NULL is returned.
@@ -414,34 +417,10 @@ struct mempool_multiple_s;
 
 FAR struct mempool_multiple_s *
 mempool_multiple_init(FAR const char *name,
-                      FAR const size_t *poolsize, size_t npools,
+                      FAR const struct mm_pool_config_s *config,
                       mempool_multiple_alloc_t alloc,
                       mempool_multiple_alloc_size_t alloc_size,
-                      mempool_multiple_free_t free, FAR void *arg,
-                      size_t chunksize, size_t expandsize,
-                      size_t dict_expendsize);
-
-/****************************************************************************
- * Name: mempool_multiple_init_initial
- *
- * Description:
- *   A smaller first backing chunk can leave more memory available to other
- *   users of the backing heap without reducing later growth increments.
- *   The parameters match mempool_multiple_init, with an additional
- *   initialsize. Zero selects chunksize. A positive value is rounded up to
- *   pointer alignment and increased if needed for the first request.
- *   It is ignored when chunksize is smaller than expandsize.
- *
- ****************************************************************************/
-
-FAR struct mempool_multiple_s *
-mempool_multiple_init_initial(FAR const char *name,
-                              FAR const size_t *poolsize, size_t npools,
-                              mempool_multiple_alloc_t alloc,
-                              mempool_multiple_alloc_size_t alloc_size,
-                              mempool_multiple_free_t free, FAR void *arg,
-                              size_t chunksize, size_t expandsize,
-                              size_t dict_expendsize, size_t initialsize);
+                      mempool_multiple_free_t free, FAR void *arg);
 
 /****************************************************************************
  * Name: mempool_multiple_alloc
@@ -637,6 +616,49 @@ mempool_multiple_info_task(FAR struct mempool_multiple_s *mpool,
 
 bool mempool_multiple_member(FAR struct mempool_multiple_s *mpool,
                              FAR void *blk);
+
+/****************************************************************************
+ * Name: mempool_get_block_from_record
+ * Description:
+ *   Get the usr mem blk from record instance, handle alignment correctly.
+ *
+ * Input Parameters:
+ *   record - The struct mempool_record_s already have.
+ *
+ * Returned Value:
+ *   The usr mem blk ptr.
+ ****************************************************************************/
+
+#ifdef CONFIG_MM_RECORD
+static inline_function FAR void *
+mempool_get_block_from_record(FAR struct mempool_record_s *record)
+{
+  FAR void *blk = (FAR char *)record + MEMPOOL_RECORD_SIZE;
+  return blk;
+}
+#endif
+
+/****************************************************************************
+ * Name: mempool_get_record_from_block
+ * Description:
+ *   Get the record from usr mem blk ptr, handle alignment correctly.
+ *
+ * Input Parameters:
+ *   blk - The usr memblk begin address ptr, If ptr is alloc from memalign
+ *         should backward to the address before alignment.
+ *
+ * Returned Value:
+ *   The usr mem blk ptr.
+ ****************************************************************************/
+
+#ifdef CONFIG_MM_RECORD
+static inline_function
+FAR struct mempool_record_s *mempool_get_record_from_block(FAR void *blk)
+{
+  blk = (FAR char *)blk - MEMPOOL_RECORD_SIZE;
+  return (FAR struct mempool_record_s *)blk;
+}
+#endif
 
 #if defined(__cplusplus)
 }

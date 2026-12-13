@@ -130,6 +130,10 @@ ifeq ($(CONFIG_STM32_SPI_SLAVE),y)
 CHIP_CSRCS += stm32_spi_v3_slave.c
 endif
 
+ifeq ($(CONFIG_STM32_XSPI)$(CONFIG_STM32_HAVE_IP_XSPI_V1),yy)
+CHIP_CSRCS += stm32_xspi_v1.c
+endif
+
 ifeq ($(CONFIG_STM32_ETHMAC)$(CONFIG_STM32_HAVE_IP_ETHMAC_V2),yy)
 CHIP_CSRCS += stm32_eth_v2.c
 endif
@@ -282,7 +286,7 @@ CHIP_CSRCS += stm32_dfumode_m3m4_v1.c
 endif
 
 ifeq ($(CONFIG_BUILD_PROTECTED),y)
-CHIP_CSRCS += stm32_userspace_m3m4_v1.c
+CHIP_CSRCS += stm32_userspace_v1.c
 CHIP_CSRCS += stm32_mpuinit_m3m4_v1.c
 endif
 

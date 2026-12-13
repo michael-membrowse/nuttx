@@ -203,14 +203,19 @@ if(CONFIG_COVERAGE_COMPILER_RT)
   target_sources(rt.profile PRIVATE ${RT_PROFILE_SRCS})
 
 elseif(CONFIG_COVERAGE_MINI AND CONFIG_ARCH_TOOLCHAIN_CLANG)
-  nuttx_add_system_library(rt.miniprofile)
+  nuttx_add_kernel_library(rt.miniprofile SPLIT)
 
   target_include_directories(
     rt.miniprofile PRIVATE ${INCDIR}
                            ${CMAKE_CURRENT_LIST_DIR}/compiler-rt/lib/profile)
 
-  target_compile_options(rt.miniprofile PRIVATE -fno-profile-instr-generate
-                                                -fno-coverage-mapping)
+  target_compile_options(
+    rt.miniprofile PRIVATE -fno-profile-instr-generate -fno-coverage-mapping
+                           -fno-profile-generate -fno-profile-use)
 
-  target_sources(rt.miniprofile PRIVATE ${CMAKE_CURRENT_LIST_DIR}/coverage.c)
+  target_sources(
+    rt.miniprofile
+    PRIVATE ${CMAKE_CURRENT_LIST_DIR}/coverage.c
+            ${CMAKE_CURRENT_LIST_DIR}/profile_value.c
+            ${CMAKE_CURRENT_LIST_DIR}/profile_write.c)
 endif()

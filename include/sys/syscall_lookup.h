@@ -27,7 +27,7 @@
  */
 
 SYSCALL_LOOKUP1(_exit,                     1)
-SYSCALL_LOOKUP(_assert,                    4)
+SYSCALL_LOOKUP(_assert,                    3)
 SYSCALL_LOOKUP(prctl,                      2)
 
 #ifdef CONFIG_SCHED_HAVE_PARENT
@@ -196,6 +196,13 @@ SYSCALL_LOOKUP(clock_settime,              2)
   SYSCALL_LOOKUP(adjtime,                  2)
 #endif
 
+/* Perf monitoring cycle counters */
+
+#ifndef CONFIG_ARCH_PERF_EVENTS_USER_ACCESS
+  SYSCALL_LOOKUP(perf_gettime,             0)
+#endif
+SYSCALL_LOOKUP(perf_convert,               2)
+
 /* The following are defined only if POSIX timers are supported */
 
 #ifndef CONFIG_DISABLE_POSIX_TIMERS
@@ -287,6 +294,9 @@ SYSCALL_LOOKUP(fchown,                     3)
 SYSCALL_LOOKUP(utimens,                    2)
 SYSCALL_LOOKUP(lutimens,                   2)
 SYSCALL_LOOKUP(futimens,                   2)
+SYSCALL_LOOKUP(chdir,                      1)
+SYSCALL_LOOKUP(fchdir,                     1)
+SYSCALL_LOOKUP(getcwd,                     2)
 SYSCALL_LOOKUP(msync,                      3)
 SYSCALL_LOOKUP(munmap,                     2)
 SYSCALL_LOOKUP(munlock,                    2)
@@ -445,6 +455,12 @@ SYSCALL_LOOKUP(signal,                     2)
 SYSCALL_LOOKUP(getdomainname,              2)
 SYSCALL_LOOKUP(setdomainname,              2)
 
+/* Code coverage */
+
+#if defined(CONFIG_COVERAGE_ALL) && defined(CONFIG_COVERAGE_MINI)
+  SYSCALL_LOOKUP(gcov,                     1)
+#endif
+
 /* Process groups and sessions.  They are at the end, so that the numbers
  * of the other system calls do not depend on CONFIG_SCHED_PROCESS_GROUPS.
  */
@@ -454,4 +470,12 @@ SYSCALL_LOOKUP(setdomainname,              2)
   SYSCALL_LOOKUP(getpgid,                  1)
   SYSCALL_LOOKUP(setsid,                   0)
   SYSCALL_LOOKUP(getsid,                   1)
+#endif
+
+/* Performance monitoring.  Placed at the end so that the numbers of the
+ * other system calls do not depend on CONFIG_PERF_EVENTS.
+ */
+
+#ifdef CONFIG_PERF_EVENTS
+  SYSCALL_LOOKUP(perf_event_open,          5)
 #endif

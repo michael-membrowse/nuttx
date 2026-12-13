@@ -38,6 +38,7 @@
 
 #include "sched/sched.h"
 #include "semaphore/semaphore.h"
+#include "task/task.h"
 
 /****************************************************************************
  * Public Functions
@@ -92,6 +93,12 @@ int nxsem_wait_slow(FAR sem_t *sem)
 
   flags = enter_critical_section();
 
+#ifdef CONFIG_ARCH_HAVE_FORK
+  /* A semaphore that fork() copied has the waiters of the parent */
+
+  nxsem_drop_copied_waiters(sem);
+#endif
+
   /* Make sure we were supplied with a valid semaphore. */
 
 #ifndef CONFIG_DISABLE_ALL_SIGNALS
@@ -115,6 +122,19 @@ int nxsem_wait_slow(FAR sem_t *sem)
           leave_critical_section(flags);
           return -EINTR;
         }
+    }
+#endif
+
+#ifdef HAVE_TASK_KCANCEL
+  /* A thread that the end of its process canceled in a system call does
+   * not start a wait that the cancellation ends (nxnotify_kcancel()).
+   */
+
+  if (nxtask_kcanceled(rtcb) &&
+      (mutex ? NXSEM_USER(sem) : nxtask_kcancel_wait(rtcb, sem)))
+    {
+      leave_critical_section(flags);
+      return -ECANCELED;
     }
 #endif
 
@@ -204,6 +224,15 @@ int nxsem_wait_slow(FAR sem_t *sem)
        */
 
       DEBUGASSERT(rtcb->waitobj == NULL);
+
+#ifdef HAVE_TASK_KCANCEL
+      /* The end of the process ends this wait (nxnotify_kcancel()) */
+
+      if (mutex && NXSEM_USER(sem))
+        {
+          rtcb->kcancel |= TASK_KCANCEL_UWAIT;
+        }
+#endif
 
 #ifdef CONFIG_MM_KMAP
       usem = sem;
@@ -301,6 +330,10 @@ int nxsem_wait_slow(FAR sem_t *sem)
 
       ret = rtcb->errcode != OK ? -rtcb->errcode : OK;
 
+#ifdef HAVE_TASK_KCANCEL
+      rtcb->kcancel &= ~TASK_KCANCEL_UWAIT;
+#endif
+
 #ifdef CONFIG_MM_KMAP
       /* Use the address of the caller after the unmap */
 
@@ -309,7 +342,7 @@ int nxsem_wait_slow(FAR sem_t *sem)
 #endif
 
 #ifdef CONFIG_PRIORITY_INHERITANCE
-      if (prioinherit != SEM_PRIO_NONE)
+      if (prioinherit == SEM_PRIO_INHERIT)
         {
           sched_unlock();
         }

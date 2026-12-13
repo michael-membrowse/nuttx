@@ -46,8 +46,12 @@
  * Private Data
  ****************************************************************************/
 
-static DECLARE_HASHTABLE(g_nat66_inbound, CONFIG_NET_NAT_HASH_BITS);
-static DECLARE_HASHTABLE(g_nat66_outbound, CONFIG_NET_NAT_HASH_BITS);
+typedef hash_head_t nat66_hash_t[1 << CONFIG_NET_NAT_HASH_BITS];
+
+static DEFINE_PER_CPU_BMP(nat66_hash_t, g_nat66_inbound);
+static DEFINE_PER_CPU_BMP(nat66_hash_t, g_nat66_outbound);
+#define g_nat66_inbound this_cpu_var_bmp(g_nat66_inbound)
+#define g_nat66_outbound this_cpu_var_bmp(g_nat66_outbound)
 
 /****************************************************************************
  * Private Functions
@@ -70,6 +74,20 @@ static inline uint32_t ipv6_nat_hash_key(const net_ipv6addr_t ip,
                  (((uint32_t)ip[6] << 16) | ip[7]);
 
   return key ^ ((uint32_t)protocol << 16) ^ port;
+}
+
+/****************************************************************************
+ * Name: ipv6_nat_inbound_key
+ *
+ * Description:
+ *   Create an inbound hash key for NAT66.
+ *
+ ****************************************************************************/
+
+static inline uint32_t ipv6_nat_inbound_key(uint16_t external_port,
+                                            uint8_t protocol)
+{
+  return ((uint32_t)protocol << 16) ^ external_port;
 }
 
 /****************************************************************************
@@ -137,7 +155,7 @@ ipv6_nat_entry_create(uint8_t protocol, const net_ipv6addr_t external_ip,
   ipv6_nat_entry_refresh(entry);
 
   hashtable_add(g_nat66_inbound, &entry->hash_inbound,
-                ipv6_nat_hash_key(external_ip, external_port, protocol));
+                ipv6_nat_inbound_key(external_port, protocol));
   hashtable_add(g_nat66_outbound, &entry->hash_outbound,
                 ipv6_nat_hash_key(local_ip, local_port, protocol));
 
@@ -170,9 +188,8 @@ static void ipv6_nat_entry_delete(FAR ipv6_nat_entry_t *entry)
         entry->local_port, entry->external_port);
 
   hashtable_delete(g_nat66_inbound, &entry->hash_inbound,
-                   ipv6_nat_hash_key(entry->external_ip,
-                                     entry->external_port,
-                                     entry->protocol));
+                   ipv6_nat_inbound_key(entry->external_port,
+                                        entry->protocol));
   hashtable_delete(g_nat66_outbound, &entry->hash_outbound,
                    ipv6_nat_hash_key(entry->local_ip,
                                      entry->local_port,
@@ -337,7 +354,7 @@ ipv6_nat_inbound_entry_find(uint8_t protocol,
   ipv6_nat_reclaim_entry(current_time);
 
   hashtable_for_every_possible_safe(g_nat66_inbound, p, tmp,
-                    ipv6_nat_hash_key(external_ip, external_port, protocol))
+                    ipv6_nat_inbound_key(external_port, protocol))
     {
       FAR ipv6_nat_entry_t *entry =
         container_of(p, ipv6_nat_entry_t, hash_inbound);

@@ -33,7 +33,8 @@ list(
   stm32_rcc.c
   stm32_start.c
   stm32_pwr.c
-  stm32_rif.c)
+  stm32_rif.c
+  stm32_allocateheap.c)
 
 if(NOT CONFIG_ARCH_IDLE_CUSTOM)
   list(APPEND SRCS stm32_idle.c)
@@ -45,6 +46,15 @@ endif()
 
 if(CONFIG_STM32_DCMIPP)
   list(APPEND SRCS stm32_csi.c stm32_dcmipp.c)
+endif()
+
+if(CONFIG_STM32_XSPI)
+  list(APPEND SRCS stm32n6xx_xspi.c)
+endif()
+
+if(CONFIG_BUILD_PROTECTED)
+  list(APPEND SRCS stm32_mpuinit.c
+       ${NUTTX_DIR}/arch/arm/src/common/stm32/stm32_userspace_v1.c)
 endif()
 
 # Chip-specific RCC

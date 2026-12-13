@@ -64,6 +64,75 @@ void __gcov_dump(void);
 extern int backtrace(void **array, int size);
 
 /****************************************************************************
+ * Name: __xsan_default_options
+ *
+ * Description:
+ *   This function may be optionally provided by user and should return
+ *   a string containing sanitizer runtime options.
+ *
+ ****************************************************************************/
+
+#if defined(CONFIG_SIM_ASAN) || defined(CONFIG_MM_KASAN_SIM)
+__attribute__((used, retain, visibility("default"),
+              no_profile_instrument_function))
+const char *__asan_default_options(void)
+{
+  /* Use fast (frame-pointer) unwinding for the per-allocation stack
+   * trace captured by ASAN.  The slow libunwind path runs on every
+   * heap allocation, which is expensive for allocation-heavy
+   * workloads.  Fast unwinding still detects all ASAN violations; only
+   * the reported allocation stacks become frame-pointer based.  LSAN
+   * below keeps slow unwind so its exit-time leak scan can walk the
+   * coroutine (setjmp/longjmp) stacks.
+   */
+
+  return "abort_on_error=1"
+         " alloc_dealloc_mismatch=0"
+         " allocator_frees_and_returns_null_on_realloc_zero=0"
+         " check_initialization_order=1"
+         " fast_unwind_on_malloc=1"
+         " strict_init_order=1"
+         " detect_stack_use_after_return=0";
+}
+
+__attribute__((used, retain, visibility("default"),
+              no_profile_instrument_function))
+const char *__lsan_default_options(void)
+{
+  /* The fast-unwind implementation of leak-sanitizer will obtain the
+   * current stack top/bottom and frame address(Stack Pointer) for
+   * backtrace calculation:
+   *
+   * https://github.com/gcc-mirror/gcc/blob/releases/gcc-13/libsanitizer/
+   *   lsan/lsan.cpp#L39-L42
+   *
+   * Since the scheduling mechanism of NuttX sim is coroutine
+   * (setjmp/longjmp), if the Stack Pointer is switched, the fast-unwind
+   * will unable to get the available address, so the memory leaks on the
+   * system/application side that cannot be caught normally. This PR will
+   * disable fast-unwind by default to avoid unwind failure.
+   */
+
+  return "detect_leaks=1"
+         " fast_unwind_on_malloc=0";
+}
+#endif
+
+#ifdef CONFIG_SIM_UBSAN
+__attribute__((used, retain, visibility("default"),
+              no_profile_instrument_function))
+const char *__ubsan_default_options(void)
+{
+#  ifdef CONFIG_SIM_UBSAN_DUMMY
+  return "";
+#  else
+  return "print_stacktrace=1"
+         " fast_unwind_on_malloc=0";
+#  endif
+}
+#endif
+
+/****************************************************************************
  * Name: host_abort
  *
  * Description:
@@ -75,15 +144,46 @@ extern int backtrace(void **array, int size);
 
 void host_abort(int status)
 {
+  /* Ignore SIGALRM when abort */
+
+  signal(SIGALRM, SIG_IGN);
+
 #ifndef CONFIG_COVERAGE_NONE
   /* Dump gcov data. */
 
-  host_uninterruptible_no_return(__gcov_dump);
+  host_uninterruptible(__gcov_dump);
 #endif
 
   /* exit the simulation */
 
-  host_uninterruptible_no_return(exit, status);
+  host_uninterruptible(exit, status);
+}
+
+/****************************************************************************
+ * Name: host_reset
+ *
+ * Description:
+ *   Restart the simulation
+ *
+ * Input Parameters:
+ *   status - Exit status to set
+ ****************************************************************************/
+
+void host_reset(int status)
+{
+  /* Ignore SIGALRM during reboot */
+
+  signal(SIGALRM, SIG_IGN);
+
+#ifndef CONFIG_COVERAGE_NONE
+  /* Dump gcov data. */
+
+  host_uninterruptible(__gcov_dump);
+#endif
+
+  /* exit the simulation */
+
+  host_uninterruptible(execvp, g_argv[0], g_argv);
 }
 
 /****************************************************************************
@@ -174,13 +274,13 @@ void host_init_cwd(void)
   len = host_uninterruptible(readlink, "/proc/self/exe", path, len);
   if (len < 0)
     {
-      host_uninterruptible_no_return(perror, "readlink failed");
+      host_uninterruptible(perror, "readlink failed");
       return;
     }
 #  else
   if (_NSGetExecutablePath(path, &len) < 0)
     {
-      perror("_NSGetExecutablePath failed");
+      host_uninterruptible(perror, "_NSGetExecutablePath failed");
       return;
     }
 #  endif

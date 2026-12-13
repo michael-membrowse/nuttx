@@ -61,8 +61,10 @@ static ssize_t sock_file_write(FAR struct file *filep,
                                FAR const char *buffer, size_t buflen);
 static int sock_file_ioctl(FAR struct file *filep, int cmd,
                            unsigned long arg);
+#ifdef CONFIG_FS_FILEMAP
 static int sock_file_mmap(FAR struct file *filep,
                           FAR struct mm_map_entry_s *map);
+#endif
 static int sock_file_poll(FAR struct file *filep, struct pollfd_s *fds,
                           bool setup);
 static int sock_file_truncate(FAR struct file *filep, off_t length);
@@ -109,14 +111,16 @@ static const struct file_operations g_sock_fileops =
   sock_file_write,    /* write */
   NULL,               /* seek */
   sock_file_ioctl,    /* ioctl */
-  sock_file_mmap,     /* mmap */
   sock_file_truncate, /* truncate */
   sock_file_poll,     /* poll */
   sock_file_readv,    /* readv */
   sock_file_writev,   /* writev */
+#ifdef CONFIG_FS_FILEMAP
+  sock_file_mmap,     /* mmap */
+#endif
 };
 
-static struct inode g_sock_inode =
+static DEFINE_PER_CPU_BMP(struct inode, g_sock_inode) =
 {
   NULL,                   /* i_parent */
   NULL,                   /* i_peer */
@@ -127,6 +131,7 @@ static struct inode g_sock_inode =
     &g_sock_fileops       /* u */
   }
 };
+#define g_sock_inode this_cpu_var_bmp(g_sock_inode)
 
 /****************************************************************************
  * Private Functions
@@ -195,7 +200,7 @@ static int sock_file_close(FAR struct file *filep)
 static ssize_t sock_file_read(FAR struct file *filep, FAR char *buffer,
                               size_t buflen)
 {
-  return psock_recv(filep->f_priv, buffer, buflen, 0);
+  return psock_recv_user(filep->f_priv, buffer, buflen, 0);
 }
 
 static ssize_t sock_file_write(FAR struct file *filep,
@@ -203,7 +208,7 @@ static ssize_t sock_file_write(FAR struct file *filep,
 {
   ssize_t ret;
 
-  ret = psock_send(filep->f_priv, buffer, buflen, 0);
+  ret = psock_send_user(filep->f_priv, buffer, buflen, 0);
   psock_sigpipe(filep->f_priv, ret, 0);
   return ret;
 }
@@ -214,11 +219,13 @@ static int sock_file_ioctl(FAR struct file *filep, int cmd,
   return psock_ioctl(filep->f_priv, cmd, arg);
 }
 
+#ifdef CONFIG_FS_FILEMAP
 static int sock_file_mmap(FAR struct file *filep,
                           FAR struct mm_map_entry_s *map)
 {
   return psock_mmap(filep->f_priv, map);
 }
+#endif
 
 static int sock_file_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
                           bool setup)
@@ -240,7 +247,7 @@ static ssize_t sock_file_readv(FAR struct file *filep,
   msg.msg_iov = (FAR struct iovec *)uio->uio_iov;
   msg.msg_iovlen = uio->uio_iovcnt;
 
-  return psock_recvmsg(filep->f_priv, &msg, 0);
+  return psock_recvmsg_user(filep->f_priv, &msg, 0);
 }
 
 static ssize_t sock_file_writev(FAR struct file *filep,
@@ -253,7 +260,7 @@ static ssize_t sock_file_writev(FAR struct file *filep,
   msg.msg_iov = (FAR struct iovec *)uio->uio_iov;
   msg.msg_iovlen = uio->uio_iovcnt;
 
-  ret = psock_sendmsg(filep->f_priv, &msg, 0);
+  ret = psock_sendmsg_user(filep->f_priv, &msg, 0);
   psock_sigpipe(filep->f_priv, ret, 0);
   return ret;
 }

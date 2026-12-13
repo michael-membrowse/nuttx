@@ -415,10 +415,15 @@ config ARCH_CHIP_QEMU_RV
 	bool "QEMU RV"
 	select ARCH_HAVE_FPU
 	select ARCH_HAVE_DPFPU
+	select ARCH_HAVE_HIPRI_INTERRUPT
+	select ARCH_HAVE_IRQPRIO
+	select ARCH_HAVE_IRQTRIGGER
 	select ARCH_HAVE_MULTICPU
 	select ARCH_HAVE_MPU
+	select ARCH_HAVE_RESET
 	select ARCH_MMU_TYPE_SV39 if ARCH_CHIP_QEMU_RV64
 	select ARCH_MMU_TYPE_SV32 if ARCH_CHIP_QEMU_RV32
+	select ARCH_RV_HAVE_PLIC if !ARCH_RV_EXT_AIA
 	select NUTTSBI_LATE_INIT if NUTTSBI
 	select ARCH_HAVE_ADDRENV
 	select ARCH_NEED_ADDRENV_MAPPING
@@ -639,6 +644,52 @@ config ARCH_RV_ISA_C
 	bool
 	default n
 
+config ARCH_RV_ISA_ZBA
+	bool "Zba address generation extension"
+	default n
+	---help---
+		Enable RISC-V Zba extension. Provides sh1add, sh2add, sh3add
+		instructions for address computation acceleration.
+
+config ARCH_RV_ISA_ZBB
+	bool "Zbb basic bit-manipulation extension"
+	default n
+	---help---
+		Enable RISC-V Zbb extension. Provides clz, ctz, cpop, rev8,
+		orc.b, min, max and other bit-manipulation instructions.
+
+config ARCH_RV_ISA_ZBS
+	bool "Zbs single-bit operation extension"
+	default n
+	---help---
+		Enable RISC-V Zbs extension. Provides bset, bclr, binv, bext
+		instructions for single-bit operations.
+
+config ARCH_RV_ISA_ZBC
+	bool "Zbc carry-less multiplication extension"
+	default n
+	---help---
+		Enable RISC-V Zbc extension. Provides clmul, clmulh, clmulr
+		instructions for CRC and cryptographic acceleration.
+
+config ARCH_RV_ISA_ZIHINTPAUSE
+	bool "Zihintpause pause hint extension"
+	default n
+	---help---
+		Enable RISC-V Zihintpause extension. Provides the pause
+		instruction as a hint in spin-wait loops to reduce power
+		consumption and release hardware resources.
+
+config ARCH_RV_ISA_ZIHINTNTL
+	bool "Zihintntl non-temporal locality hint extension"
+	default n
+	---help---
+		Enable RISC-V Zihintntl extension. Provides the ntl.* (ntl.p1,
+		ntl.pall, ntl.s1, ntl.all) non-temporal locality hints, emitted
+		before a memory access to indicate the access has no temporal
+		locality at the given (or all) cache level. On hardware without
+		Zihintntl the hints decode as no-ops.
+
 config ARCH_RV_ISA_V
 	bool
 	default n
@@ -659,6 +710,32 @@ config ARCH_RV_VECTOR_BYTE_LENGTH
 		instructions are needed to calculate VLEN in bytes. The code has to
 		disturb current vl and vtype settings which require them to be saved and restored.
 
+config ARCH_RV_ISA_V_AUTOVEC
+	bool "Allow the compiler to generate vector code"
+	default n
+	depends on !ARCH_LAZYFPU && !ARCH_HIPRI_INTERRUPT
+	depends on ARCH_RV_VECTOR_BYTE_LENGTH > 0
+	---help---
+		Add the V extension to -march, so that the compiler may use vector
+		instructions in any C code, for example to vectorize loops and to
+		expand memcpy(), including code that runs in interrupt context.
+
+		The vector registers of the running task are normally saved only
+		when the task is switched out, so vector code in an interrupt or
+		exception handler would corrupt the vector state of the interrupted
+		code. With this option the entry of interrupts and exceptions other
+		than system calls also saves the vector registers of the interrupted
+		task when they are dirty, and the return restores them if the
+		handler has used the vector unit.
+
+		If this option is disabled, the V extension is not added to -march
+		and the compiler never generates vector code. It is enabled only
+		around the instructions that save and restore the vector registers.
+
+		Lazy FPU state handling assumes that the kernel does not use the
+		floating point and vector registers, so the two cannot be enabled
+		together. Nested interrupts are not supported either.
+
 endif
 
 config ARCH_RV_MACHINE_ISA_1_13
@@ -668,6 +745,28 @@ config ARCH_RV_MACHINE_ISA_1_13
 		Indicates support for Machine ISA Version 1.13 or later.
 		This version defined hardware error and software check exception codes,
 		which extend the range of exception codes from 0 ~ 15 to 0 ~ 19.
+
+config ARCH_RV_ISA_ZACAS
+	bool "Enable Zacas (atomic compare-and-swap) extension"
+	default n
+	depends on ARCH_RV_ISA_A
+	---help---
+		Enable the RISC-V Zacas extension, which provides native hardware
+		compare-and-swap instructions (amocas.w/.d/.q) to replace LR/SC
+		retry loops for cmpxchg / atomic_compare_exchange. This benefits
+		spinlocks, the scheduler, memory management and lock-free data
+		structures.
+
+		Appends "_zacas" to the -march string. Toolchain code generation
+		differs:
+		  - clang >= 19 (e.g. the bundled clang-21): lowers __atomic
+		    compare-exchange directly to amocas. RECOMMENDED.
+		  - clang 18: needs ARCH_RV_EXPERIMENTAL_EXTENSIONS=zacas instead.
+		  - GCC: some releases reject zacas in -march (e.g. 14.3), and
+		    the ones that accept it may still emit LR/SC (e.g. 13.4).
+
+		So selecting this only yields hardware CAS when building with a
+		toolchain whose code generator actually emits amocas (clang 19+).
 
 config ARCH_RV_ISA_ZICSR_ZIFENCEI
 	bool "Enable Zicsr and Zifencei extensions (GCC >= 12.1.0.)"
@@ -760,7 +859,7 @@ config ARCH_RV_HARTID_BASE
 		- Global hart 203 -> Local hart 3
 
 		Key Points:
-		1. SMP_NCPUS defines the number of harts in this cluster
+		1. NCPUS defines the number of harts in this cluster
 		2. Global hart IDs within a cluster must be consecutive
 		3. Some chips like K230 don't use global mhartid numbering
 		4. The base value should match the starting mhartid of this cluster
@@ -863,6 +962,63 @@ config RISCV_PERCPU_SCRATCH
 		This option will enable Scratch-based Per-CPU storage to distinguish
 		the real cpu index.
 
+choice
+	prompt "RISC-V D-Cache Implementation"
+	depends on ARCH_DCACHE
+	default RISCV_CACHE_LITEX if ARCH_CHIP_LITEX
+	default RISCV_CACHE_EIC7700X if ARCH_CHIP_EIC7700X
+	default RISCV_CACHE_ZICBOM
+
+config RISCV_CACHE_ZICBOM
+	bool "Zicbom (standard)"
+	---help---
+		Use standard RISC-V Zicbom extension for cache management.
+		Provides cbo.clean, cbo.flush, cbo.inval operations.
+
+config RISCV_CACHE_LITEX
+	bool "LiteX"
+	depends on ARCH_CHIP_LITEX
+	---help---
+		Use LiteX vendor-specific cache instructions.
+
+config RISCV_CACHE_EIC7700X
+	bool "EIC7700X"
+	depends on ARCH_CHIP_EIC7700X
+	---help---
+		Use the flush register of the EIC7700X L3 cache controller.  The
+		cores of this chip have no Zicbom.
+
+endchoice
+
+if RISCV_CACHE_ZICBOM
+
+config RISCV_CACHE_LINE_SIZE
+	int "Cache line size in bytes"
+	default 64
+	---help---
+		Cache line size in bytes for RISC-V cache operations.
+		Common values are 32 or 64 bytes. This should match the
+		actual cache line size of the target processor.
+
+config RISCV_CACHE_ZICBOZ
+	bool "Zicboz cache-block zero extension"
+	default n
+	select ARCH_DCACHE_ZERO
+	---help---
+		Enable RISC-V Zicboz extension support.
+		Provides cbo.zero instruction for efficient cache-block zeroing.
+
+config RISCV_CACHE_ZICBOP
+	bool "Zicbop cache-block prefetch extension"
+	default n
+	select ARCH_CACHE_PREFETCH
+	---help---
+		Enable RISC-V Zicbop extension support.
+		Provides prefetch.i, prefetch.r, prefetch.w hint instructions
+		for software prefetching.
+
+endif # RISCV_CACHE_ZICBOM
+
 # Option to run NuttX in supervisor mode. This is obviously not usable in
 # flat mode, is questionable in protected mode, but is mandatory in kernel
 # mode.
@@ -889,8 +1045,16 @@ config ARCH_RV_EXT_SSTC
 	default n
 	depends on ARCH_USE_S_MODE
 
+config ARCH_RV_HAVE_PLIC
+	bool
+	---help---
+		Hardware has a standard RISC-V PLIC. Enables compilation
+		of riscv_plic.c which provides riscv_plic_init() and the
+		common up_enable_irq, up_disable_irq, up_irq_enable. The
+		chip must define RISCV_PLIC_BASE in its hardware header.
+
 config ARCH_RV_HAVE_APLIC
-	bool "Enable RISC-V Advanced Platform-Level Interrupt Controller support"
+	bool
 	default n
 	---help---
 		Instead of PLIC, RISC-V also defines Advanced Platform-Level Interrupt
@@ -927,6 +1091,7 @@ config ARCH_RV_HAVE_CLIC
 config ARCH_RV_EXT_AIA
 	bool "Enable RISC-V SxAIA support"
 	default n
+	select ARCH_RV_HAVE_APLIC
 	---help---
 		Advanced Interrupt Architecture defines necessary features that
 		impact the ISA at a hart. This should not be selected if the
@@ -935,8 +1100,27 @@ config ARCH_RV_EXT_AIA
 if ARCH_RV_EXT_AIA
 
 config ARCH_RV_HAVE_IMSIC
-	bool "Enable RISC-V AIA Incoming Message Controller support"
+	bool
 	default n
+
+config ARCH_RV_IMSIC_IPI
+	bool "Use IMSIC for inter-processor interrupts"
+	default n
+	depends on ARCH_RV_HAVE_IMSIC && !UP
+	---help---
+		Use IMSIC MSI mechanism for IPI instead of CLINT/ACLINT.
+		When enabled, IPI is sent by writing the IPI identity to the
+		target hart's IMSIC MMIO page, and received via the external
+		interrupt path.
+
+config ARCH_RV_IMSIC_PCI
+	bool "Use IMSIC for PCI MSI"
+	default n
+	depends on ARCH_RV_HAVE_IMSIC && PCI
+	---help---
+		Use IMSIC as the MSI controller for PCI devices. MSI identities
+		are allocated from the range above APLIC wire IRQs and written
+		directly to the IMSIC MMIO page by PCI devices.
 
 endif # ARCH_RV_EXT_AIA
 

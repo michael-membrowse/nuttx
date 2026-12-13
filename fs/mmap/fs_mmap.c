@@ -117,6 +117,7 @@ static int file_mmap_(FAR struct file *filep, FAR void *start,
 
   if ((flags & MAP_ANONYMOUS) != 0)
     {
+#ifdef CONFIG_FS_ANONMAP
       ret = map_anonymous(&entry, type);
 
       /* According to the mmap(2) specification, anonymous pages should be
@@ -128,6 +129,7 @@ static int file_mmap_(FAR struct file *filep, FAR void *start,
           DEBUGASSERT(entry.vaddr != NULL);
           memset(entry.vaddr, 0, entry.length);
         }
+#endif
 
       goto out;
     }
@@ -159,6 +161,7 @@ static int file_mmap_(FAR struct file *filep, FAR void *start,
    * rammap() below; a driver's own mmap() defines its own semantics.
    */
 
+#ifdef CONFIG_FS_FILEMAP
   if (filep->f_inode &&
       filep->f_inode->u.i_ops->mmap != NULL &&
       ((flags & MAP_SHARED) != 0 || (prot & PROT_WRITE) == 0 ||
@@ -166,6 +169,7 @@ static int file_mmap_(FAR struct file *filep, FAR void *start,
     {
       ret = filep->f_inode->u.i_ops->mmap(filep, &entry);
     }
+#endif
 
   if (ret == -ENOTTY)
     {

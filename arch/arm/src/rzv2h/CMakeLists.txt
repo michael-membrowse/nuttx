@@ -76,4 +76,11 @@ if(CONFIG_RZV2H_GBETH)
   list(APPEND SRCS rzv2h_gbeth.c)
 endif()
 
+if(CONFIG_RZV2H_SPI_B)
+  list(APPEND SRCS rzv2h_spi.c)
+endif()
+
+if(CONFIG_RZV2H_ADC)
+  list(APPEND SRCS rzv2h_adc.c)
+endif()
 target_sources(arch PRIVATE ${SRCS})

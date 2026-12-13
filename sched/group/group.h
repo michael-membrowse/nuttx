@@ -59,7 +59,8 @@ void task_initialize(void);
 
 /* Task group data structure management */
 
-int  group_allocate(FAR struct tcb_s *tcb, uint8_t ttype);
+int  group_allocate(FAR struct tcb_s *tcb, uint8_t ttype,
+                    size_t heapsize, FAR struct mm_heap_s *share);
 void group_init_rlimit(FAR struct task_group_s *group,
                        FAR struct task_group_s *parent);
 void group_initialize(FAR struct tcb_s *tcb);
@@ -69,6 +70,20 @@ void group_join(FAR struct tcb_s *tcb);
 #endif
 void group_leave(FAR struct tcb_s *tcb);
 void group_drop(FAR struct task_group_s *group);
+#ifdef CONFIG_MM_TASK_HEAP
+
+#if defined(CONFIG_BUILD_PROTECTED) && defined(__KERNEL__)
+#  define GROUP_HEAP USERSPACE_HEAP
+#else
+#  define GROUP_HEAP g_mmheap
+#endif
+
+int  group_heap_initialize(FAR struct mm_heap_s **heap,
+                           size_t alignment, size_t heapsize);
+void group_heap_share(FAR struct mm_heap_s *heap);
+bool group_heap_release(FAR struct mm_heap_s *heap);
+void group_heap_uninitialize(FAR struct mm_heap_s *heap);
+#endif
 #if defined(CONFIG_SCHED_WAITPID) && !defined(CONFIG_SCHED_HAVE_PARENT)
 void group_add_waiter(FAR struct task_group_s *group);
 void group_del_waiter(FAR struct task_group_s *group);
@@ -93,6 +108,7 @@ FAR struct task_group_s *task_getgroup(pid_t pid);
 #ifdef CONFIG_SCHED_PROCESS_GROUPS
 #  define group_getpgid(group) ((group)->tg_pgid)
 bool group_in_pgrp(FAR struct tcb_s *tcb, pid_t pgid);
+bool group_pgrp_orphaned(pid_t pgid);
 int  group_setpgid(pid_t pid, pid_t pgid);
 #else
 #  define group_getpgid(group) ((group)->tg_pid)

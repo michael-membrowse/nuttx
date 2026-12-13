@@ -172,7 +172,24 @@ if(${CONFIG_STACK_USAGE_WARNING})
 endif()
 
 if(CONFIG_COVERAGE_ALL)
-  add_compile_options(-fprofile-arcs -ftest-coverage -fno-inline)
+  if(CONFIG_COVERAGE_SOURCE)
+    add_compile_options(-fprofile-arcs -ftest-coverage -fno-inline)
+  elseif(CONFIG_COVERAGE_PGO)
+    if(CONFIG_ARCH_TOOLCHAIN_CLANG)
+      if(EXISTS "${CMAKE_BINARY_DIR}/default.profdata")
+        add_compile_options(-fprofile-use)
+      else()
+        add_compile_options(-fprofile-generate -fprofile-update=atomic)
+      endif()
+    elseif(CONFIG_ARCH_TOOLCHAIN_GCC)
+      file(GLOB_RECURSE GCDA_FILES "${CMAKE_BINARY_DIR}/*.gcda")
+      if(GCDA_FILES)
+        add_compile_options(-fprofile-use)
+      else()
+        add_compile_options(-fprofile-generate -fproile-update=atomic)
+      endif()
+    endif()
+  endif()
 endif()
 
 add_compile_options(
@@ -267,7 +284,7 @@ if(CONFIG_RISCV_TOOLCHAIN STREQUAL GNU_RVG)
     set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}c)
   endif()
 
-  if(CONFIG_ARCH_RV_ISA_V)
+  if(CONFIG_ARCH_RV_ISA_V_AUTOVEC)
     set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}v)
   endif()
 
@@ -289,6 +306,46 @@ if(CONFIG_RISCV_TOOLCHAIN STREQUAL GNU_RVG)
     if(GCCVER GREATER_EQUAL 12 OR CONFIG_ARCH_TOOLCHAIN_CLANG)
       set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zicsr_zifencei)
     endif()
+  endif()
+
+  if(CONFIG_RISCV_CACHE_ZICBOM)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zicbom)
+  endif()
+
+  if(CONFIG_RISCV_CACHE_ZICBOZ)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zicboz)
+  endif()
+
+  if(CONFIG_RISCV_CACHE_ZICBOP)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zicbop)
+  endif()
+
+  if(CONFIG_ARCH_RV_ISA_ZBA)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zba)
+  endif()
+
+  if(CONFIG_ARCH_RV_ISA_ZBB)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zbb)
+  endif()
+
+  if(CONFIG_ARCH_RV_ISA_ZBS)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zbs)
+  endif()
+
+  if(CONFIG_ARCH_RV_ISA_ZBC)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zbc)
+  endif()
+
+  if(CONFIG_ARCH_RV_ISA_ZACAS)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zacas)
+  endif()
+
+  if(CONFIG_ARCH_RV_ISA_ZIHINTPAUSE)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zihintpause)
+  endif()
+
+  if(CONFIG_ARCH_RV_ISA_ZIHINTNTL)
+    set(ARCHCPUEXTFLAGS ${ARCHCPUEXTFLAGS}_zihintntl)
   endif()
 
   if(CONFIG_ARCH_RV_EXPERIMENTAL_EXTENSIONS)

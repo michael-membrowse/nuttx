@@ -280,6 +280,16 @@ ssize_t icmp_sendmsg(FAR struct socket *psock, FAR const struct msghdr *msg,
   struct icmp_sendto_s state;
   ssize_t ret;
 
+#ifdef CONFIG_NET_IGMP_SOCKET
+  /* Sending on a raw IPPROTO_IGMP socket is not supported yet */
+
+  conn = psock->s_conn;
+  if (conn->proto == IPPROTO_IGMP)
+    {
+      return -EOPNOTSUPP;
+    }
+#endif
+
   /* POSIX: fail with EMSGSIZE if msg_iovlen <= 0 or > IOV_MAX */
 
   if (msg->msg_iovlen == 0 || msg->msg_iovlen > IOV_MAX)
@@ -347,6 +357,15 @@ ssize_t icmp_sendmsg(FAR struct socket *psock, FAR const struct msghdr *msg,
     {
       nerr("ERROR: Not reachable\n");
       ret = -ENETUNREACH;
+      goto errout;
+    }
+
+  /* Make sure the device carrier is up before sending */
+
+  if (IFF_IS_RUNNING(dev->d_flags) == 0)
+    {
+      nwarn("WARNING: device is not RUNNING\n");
+      ret = -EHOSTUNREACH;
       goto errout;
     }
 
@@ -423,7 +442,7 @@ ssize_t icmp_sendmsg(FAR struct socket *psock, FAR const struct msghdr *msg,
 
       /* Notify the device driver of the availability of TX data */
 
-      netdev_txnotify_dev(dev, ICMP_POLL);
+      netdev_txnotify(dev, ICMP_POLL);
 
       /* Wait for either the send to complete or for timeout to occur.
        * conn_dev_sem_timedwait will also terminate if a signal is received.

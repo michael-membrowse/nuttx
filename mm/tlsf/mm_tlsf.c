@@ -40,10 +40,12 @@
 #include <nuttx/fs/procfs.h>
 #include <nuttx/lib/lib.h>
 #include <nuttx/mutex.h>
+#include <nuttx/atomic.h>
 #include <nuttx/mm/mm.h>
 #include <nuttx/mm/kasan.h>
 #include <nuttx/mm/mempool.h>
 #include <nuttx/sched_note.h>
+#include <nuttx/pgalloc.h>
 
 #include "tlsf/tlsf.h"
 
@@ -51,12 +53,32 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#ifdef CONFIG_MM_BACKTRACE_SEQNO
+#ifdef CONFIG_MM_RECORD_PID
+#  define MEMDUMP_PID_FORMAT      "%6d"
+#  define MEMDUMP_PID_HEADER      "%6s"
+#  define MEMDUMP_PID_ARG(n)      (n),
+#else
+#  define MEMDUMP_PID_FORMAT      ""
+#  define MEMDUMP_PID_HEADER      ""
+#  define MEMDUMP_PID_ARG(n)
+#endif
+
+#ifdef CONFIG_MM_RECORD_SEQNO
 #  define MEMDUMP_SEQNO_FORMAT    "%12lu"
+#  define MEMDUMP_SEQNO_HEADER    "%12s"
 #  define MEMDUMP_SEQNO_ARG(n)    (n),
 #else
 #  define MEMDUMP_SEQNO_FORMAT    ""
+#  define MEMDUMP_SEQNO_HEADER    ""
 #  define MEMDUMP_SEQNO_ARG(n)
+#endif
+
+#ifdef CONFIG_MM_RECORD_STACK
+#  define MEMDUMP_STACK_HEADER    "%s"
+#  define MEMDUMP_STACK_ARG(s)    , (s)
+#else
+#  define MEMDUMP_STACK_HEADER    ""
+#  define MEMDUMP_STACK_ARG(s)
 #endif
 
 #if CONFIG_MM_HEAP_MEMPOOL_THRESHOLD > 0
@@ -96,11 +118,7 @@ struct mm_delayhead_s
 #endif
 };
 
-#ifdef CONFIG_SMP
-typedef struct mm_delayhead_s mm_delaylist_t[CONFIG_SMP_NCPUS];
-#else
-typedef struct mm_delayhead_s mm_delaylist_t;
-#endif
+typedef struct mm_delayhead_s mm_delaylist_t[CPU_SETSIZE];
 
 struct mm_heap_s
 {
@@ -109,6 +127,12 @@ struct mm_heap_s
    */
 
   mutex_t mm_lock;
+
+#ifdef CONFIG_BUILD_KERNEL
+  /* Mutex for the growth of the heap with sbrk() */
+
+  mutex_t mm_brklock;
+#endif
 
   /* This is the size of the heap provided to mm */
 
@@ -151,15 +175,25 @@ struct mm_heap_s
   /* Kasan is disable or enable for this heap */
 
   bool mm_nokasan;
+
+#ifdef CONFIG_MM_TASK_HEAP
+  /* Number of task groups sharing this heap */
+
+  unsigned int mm_refs;
+#endif
 };
 
-#if CONFIG_MM_BACKTRACE >= 0
-struct memdump_backtrace_s
+#ifdef CONFIG_MM_RECORD
+struct memdump_record_s
 {
+#ifdef CONFIG_MM_RECORD_PID
   pid_t pid;                                /* The pid for caller */
+#endif
+#ifdef CONFIG_MM_RECORD_SEQNO
   unsigned long seqno;                      /* The sequence of memory malloc */
-#if CONFIG_MM_BACKTRACE > 0
-  FAR void *backtrace[CONFIG_MM_BACKTRACE]; /* The backtrace buffer for caller */
+#endif
+#ifdef CONFIG_MM_RECORD_STACK
+  FAR void *stack;                          /* The backtrace buffer for caller */
 #endif
 };
 #endif
@@ -188,6 +222,17 @@ struct mm_memdump_priv_s
 #endif
 };
 
+/****************************************************************************
+ * Private Function Prototypes
+ ****************************************************************************/
+
+static int mm_lock(FAR struct mm_heap_s *heap);
+static void mm_unlock(FAR struct mm_heap_s *heap);
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
 #ifdef CONFIG_MM_HEAP_MEMPOOL
 static inline_function
 void memdump_info_pool(FAR struct mm_memdump_priv_s *priv,
@@ -209,17 +254,6 @@ void memdump_dump_pool(FAR struct mm_memdump_priv_s *priv,
 #  define memdump_info_pool(priv,heap)
 #  define memdump_dump_pool(priv,heap)
 #endif
-
-/****************************************************************************
- * Private Function Prototypes
- ****************************************************************************/
-
-static int mm_lock(FAR struct mm_heap_s *heap);
-static void mm_unlock(FAR struct mm_heap_s *heap);
-
-/****************************************************************************
- * Private Functions
- ****************************************************************************/
 
 #if defined(CONFIG_BUILD_FLAT) || defined(__KERNEL__)
 
@@ -255,35 +289,31 @@ static void mm_unlock_irq(FAR struct mm_heap_s *heap, irqstate_t state)
 
 static void memdump_allocnode(FAR void *ptr, size_t size)
 {
-#if CONFIG_MM_BACKTRACE < 0
-  syslog(LOG_INFO, "%12zu%*p\n", size, BACKTRACE_PTR_FMT_WIDTH, ptr);
+#ifdef CONFIG_MM_RECORD
+  FAR struct memdump_record_s *buf =
+    ptr + size - sizeof(struct memdump_record_s);
+#endif
+#ifdef CONFIG_MM_RECORD_STACK
+  char tmp[BACKTRACE_BUFFER_SIZE(CONFIG_LIBC_BACKTRACE_DEPTH)] = "";
+  FAR void **stack;
+  int stacksize;
 
-#elif CONFIG_MM_BACKTRACE == 0
-  FAR struct memdump_backtrace_s *buf =
-    ptr + size - sizeof(struct memdump_backtrace_s);
-
-  syslog(LOG_INFO, "%6d%12zu"
-         MEMDUMP_SEQNO_FORMAT
-         "%*p\n",
-         buf->pid, size,
-         MEMDUMP_SEQNO_ARG(buf->seqno)
-         BACKTRACE_PTR_FMT_WIDTH, ptr);
+  stack = backtrace_get(buf->stack, &stacksize);
+  if (stack && stacksize)
+    {
+      backtrace_format(tmp, sizeof(tmp), stack, stacksize);
+    }
 #else
-  char tmp[BACKTRACE_BUFFER_SIZE(CONFIG_MM_BACKTRACE)];
-  FAR struct memdump_backtrace_s *buf =
-    ptr + size - sizeof(struct memdump_backtrace_s);
+  const char *tmp = "";
+#endif
 
-  backtrace_format(tmp, sizeof(tmp), buf->backtrace,
-                   CONFIG_MM_BACKTRACE);
-
-  syslog(LOG_INFO, "%6d%12zu"
+  syslog(LOG_INFO, MEMDUMP_PID_FORMAT "%12zu"
          MEMDUMP_SEQNO_FORMAT
          "%*p %s\n",
-         buf->pid, size,
+         MEMDUMP_PID_ARG(buf->pid)
+         size,
          MEMDUMP_SEQNO_ARG(buf->seqno)
-         BACKTRACE_PTR_FMT_WIDTH,
-         ptr, tmp);
-#endif
+         BACKTRACE_PTR_FMT_WIDTH, ptr, tmp);
 }
 
 #if CONFIG_MM_HEAP_BIGGEST_COUNT > 0
@@ -336,31 +366,28 @@ static void memdump_dump_biggestnodes(FAR struct mm_memdump_priv_s *priv)
 
   priv->info.aordblks = priv->filled;
 }
-
 #endif
 
-#if CONFIG_MM_BACKTRACE >= 0
-
+#ifdef CONFIG_MM_RECORD
 /****************************************************************************
  * Name: memdump_backtrace
  ****************************************************************************/
 
 static void memdump_backtrace(FAR struct mm_heap_s *heap,
-                              FAR struct memdump_backtrace_s *buf)
+                              FAR struct memdump_record_s *buf)
 {
+#  ifdef CONFIG_MM_RECORD_PID
   buf->pid = _SCHED_GETTID();
+#  endif
   MM_INCSEQNO(buf);
-#  if CONFIG_MM_BACKTRACE > 0
+#  ifdef CONFIG_MM_RECORD_STACK
   if (heap->mm_procfs.backtrace)
     {
-      int ret = sched_backtrace(buf->pid, buf->backtrace,
-                                CONFIG_MM_BACKTRACE,
-                                CONFIG_MM_BACKTRACE_SKIP);
-
-      if (ret < CONFIG_MM_BACKTRACE)
-        {
-          buf->backtrace[ret] = NULL;
-        }
+      buf->stack = backtrace_record(CONFIG_MM_RECORD_STACK_SKIP);
+    }
+  else
+    {
+      buf->stack = NULL;
     }
 #  endif
 }
@@ -373,11 +400,7 @@ static void memdump_backtrace(FAR struct mm_heap_s *heap,
 static inline_function
 FAR struct mm_delayhead_s *get_delayhead(FAR struct mm_heap_s *heap)
 {
-#ifdef CONFIG_SMP
-  return &heap->delay[this_cpu()];
-#else
-  return &heap->delay;
-#endif
+  return &heap->delay[CPU_SETSIZE > 1 ? this_cpu() : 0];
 }
 
 /****************************************************************************
@@ -449,6 +472,11 @@ static void forcefree(FAR struct mm_heap_s *heap, FAR void *mem)
     }
 
   size = mm_malloc_size(heap, mem);
+#ifdef CONFIG_MM_RECORD_STACK
+  backtrace_remove(((FAR struct memdump_record_s *)
+                    ((FAR char *)mem + size))->stack);
+#endif
+
 #if defined(CONFIG_MM_FILL_ALLOCATIONS) && CONFIG_MM_FREE_DELAYCOUNT_MAX == 0
   /* With the delay count enabled, mm_free() has already filled and
    * poisoned the block when it was queued on the delay list.
@@ -502,7 +530,7 @@ static bool free_delaylist(FAR struct mm_heap_s *heap, bool force)
 
   /* Test if the delayed is empty */
 
-  ret = tmp != NULL;
+  ret = !!tmp;
 
   while (tmp)
     {
@@ -521,8 +549,6 @@ static bool free_delaylist(FAR struct mm_heap_s *heap, bool force)
   return ret;
 }
 
-#if defined(CONFIG_MM_HEAP_MEMPOOL) && CONFIG_MM_BACKTRACE >= 0
-
 /****************************************************************************
  * Name: mempool_memalign
  *
@@ -531,10 +557,11 @@ static bool free_delaylist(FAR struct mm_heap_s *heap, bool force)
  *   avoid repeated calculation.
  ****************************************************************************/
 
+#if defined(CONFIG_MM_HEAP_MEMPOOL) && defined(CONFIG_MM_RECORD_PID)
 static FAR void *mempool_memalign(FAR void *arg, size_t alignment,
                                   size_t size)
 {
-  FAR struct memdump_backtrace_s *buf;
+  FAR struct memdump_record_s *buf;
   FAR void *ret;
 
   ret = mm_memalign(arg, alignment, size);
@@ -547,8 +574,11 @@ static FAR void *mempool_memalign(FAR void *arg, size_t alignment,
   return ret;
 }
 #else
-#  define mempool_memalign mm_memalign
+#  define mempool_memalign ((mempool_multiple_alloc_t)mm_memalign)
 #endif
+
+#  define mempool_malloc_size ((mempool_multiple_alloc_size_t)mm_malloc_size)
+#  define mempool_free ((mempool_multiple_free_t)mm_free)
 
 /****************************************************************************
  * Name: mallinfo_handler
@@ -587,9 +617,9 @@ static void mallinfo_task_handler(FAR void *ptr, size_t size, int used,
 
   if (used)
     {
-#if CONFIG_MM_BACKTRACE >= 0
-      FAR struct memdump_backtrace_s *buf =
-        ptr + size - sizeof(struct memdump_backtrace_s);
+#ifdef CONFIG_MM_RECORD
+      FAR struct memdump_record_s *buf =
+        ptr + size - sizeof(struct memdump_record_s);
 #else
 #  define buf NULL
 #endif
@@ -633,17 +663,17 @@ static int mm_lock(FAR struct mm_heap_s *heap)
 
   if (up_interrupt_context())
     {
-#if !defined(CONFIG_SMP)
+#  ifndef CONFIG_SMP
       /* Check the mutex value, if held by someone, then return false.
        * Or, touch the heap internal data directly.
        */
 
       return nxmutex_is_locked(&heap->mm_lock) ? -EAGAIN : 0;
-#else
+#  else
       /* Can't take mutex in SMP interrupt handler */
 
       return -EAGAIN;
-#endif
+#  endif
     }
   else
 #endif
@@ -664,7 +694,25 @@ static int mm_lock(FAR struct mm_heap_s *heap)
     }
   else
     {
-      return nxmutex_lock(&heap->mm_lock);
+      int ret;
+
+      /* Not nxmutex_lock(): it retries -ECANCELED, and the end of the
+       * process must end the wait for a heap in user memory (see
+       * mm_malloc()).
+       */
+
+      do
+        {
+          ret = nxsem_wait(&heap->mm_lock.sem);
+        }
+      while (ret == -EINTR);
+
+      if (ret >= 0)
+        {
+          nxmutex_add_backtrace(&heap->mm_lock);
+        }
+
+      return ret;
     }
 }
 
@@ -700,11 +748,18 @@ static void memdump_handler(FAR void *ptr, size_t size, int used,
 
   if (used)
     {
-#if CONFIG_MM_BACKTRACE >= 0
-      FAR struct memdump_backtrace_s *buf =
-        ptr + size - sizeof(struct memdump_backtrace_s);
+#ifdef CONFIG_MM_RECORD
+      FAR struct memdump_record_s *buf =
+        ptr + size - sizeof(struct memdump_record_s);
 #else
 #  define buf NULL
+#endif
+#if CONFIG_MM_HEAP_BIGGEST_COUNT > 0
+      if (dump->pid == PID_MM_BIGGEST && MM_DUMP_SEQNO(dump, buf))
+        {
+          memdump_record_biggest(priv, ptr, size);
+        }
+      else
 #endif
       if ((MM_DUMP_ASSIGN(dump, buf) || MM_DUMP_ALLOC(dump, buf) ||
            MM_DUMP_LEAK(dump, buf)) && MM_DUMP_SEQNO(dump, buf))
@@ -713,12 +768,6 @@ static void memdump_handler(FAR void *ptr, size_t size, int used,
           priv->info.uordblks += size;
           memdump_allocnode(ptr, size);
         }
-#if CONFIG_MM_HEAP_BIGGEST_COUNT > 0
-      else if(dump->pid == PID_MM_BIGGEST && MM_DUMP_SEQNO(dump, buf))
-        {
-          memdump_record_biggest(priv, ptr, size);
-        }
-#endif
 #undef buf
     }
   else if (dump->pid == PID_MM_FREE)
@@ -784,7 +833,12 @@ void mm_addregion(FAR struct mm_heap_s *heap, FAR void *heapstart,
       kasan_register(heapstart, &heapsize);
     }
 
-  DEBUGVERIFY(mm_lock(heap));
+  /* When the lock fails (see mm_malloc()), add nothing */
+
+  if (mm_lock(heap) < 0)
+    {
+      return;
+    }
 
   minfo("Region %d: base=%p size=%zu\n", idx + 1, heapstart, heapsize);
 
@@ -830,6 +884,115 @@ FAR void *mm_brkaddr(FAR struct mm_heap_s *heap, int region)
 
   return heap->mm_heapend[region];
 }
+
+/****************************************************************************
+ * Name: mm_sbrk
+ *
+ * Description:
+ *    The sbrk() function is used to change the amount of space allocated
+ *    for the calling process. The change is made by resetting the process's
+ *    break value and allocating the appropriate amount of space.  The amount
+ *    of allocated space increases as the break value increases.
+ *
+ *    The sbrk() function adds 'incr' bytes to the break value and changes
+ *    the allocated space accordingly. If incr is negative, the amount of
+ *    allocated space is decreased by incr bytes. The current value of the
+ *    program break is returned by sbrk(0).
+ *
+ * Input Parameters:
+ *    heap - The heap to be used.
+ *    incr - Specifies the number of bytes to add or to remove from the
+ *      space allocated for the process.
+ *    mem  - The address of the new program break.
+ *
+ * Returned Value:
+ *    ENOMEM - The requested change would allocate more space than
+ *      allowed under system limits.
+ *    EAGAIN - The total amount of system memory available for allocation
+ *      to this process is temporarily insufficient. This may occur even
+ *      though the space requested was less than the maximum data segment
+ *      size.
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_BUILD_KERNEL
+int mm_sbrk(FAR struct mm_heap_s *heap, intptr_t incr, FAR void **mem)
+{
+  uintptr_t brkaddr;
+  uintptr_t allocbase;
+  unsigned int pgincr;
+  size_t bytesize;
+  int ret;
+
+  DEBUGASSERT(incr >= 0);
+  if (incr < 0)
+    {
+      return -ENOSYS;
+    }
+
+  /* Other threads of the process, and the kernel, can grow the heap at the
+   * same time.  Hold the break until the heap includes the new pages.  Not
+   * nxmutex_lock(): see mm_lock().
+   */
+
+  do
+    {
+      ret = nxsem_wait(&heap->mm_brklock.sem);
+    }
+  while (ret == -EINTR);
+
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  nxmutex_add_backtrace(&heap->mm_brklock);
+
+  /* Get the current break address (NOTE: assumes region 0). */
+
+  brkaddr = (uintptr_t)mm_brkaddr(heap, 0);
+  if (incr > 0)
+    {
+      /* Convert the increment to multiples of the page size */
+
+      pgincr = MM_NPAGES(incr);
+
+      /* Allocate the requested number of pages and map them to the
+       * break address.
+       */
+
+      allocbase = pgalloc(brkaddr, pgincr);
+      if (allocbase == 0)
+        {
+          ret = -EAGAIN;
+          goto out;
+        }
+
+      /* Extend the heap (region 0).  mm_extend() leaves the heap as it is
+       * when the caller cannot take its lock: then the break does not
+       * move.
+       */
+
+      bytesize = pgincr << MM_PGSHIFT;
+      mm_extend(heap, (FAR void *)allocbase, bytesize, 0);
+      if ((uintptr_t)mm_brkaddr(heap, 0) == brkaddr)
+        {
+          ret = -EAGAIN;
+          goto out;
+        }
+    }
+
+  if (mem)
+    {
+      *mem = (FAR void *)brkaddr;
+    }
+
+out:
+  nxmutex_unlock(&heap->mm_brklock);
+  return ret;
+}
+
+#endif
 
 /****************************************************************************
  * Name: mm_calloc
@@ -935,9 +1098,14 @@ void mm_extend(FAR struct mm_heap_s *heap, FAR void *mem, size_t size,
 #endif
   DEBUGASSERT(mem == heap->mm_heapend[region]);
 
-  /* Take the memory manager mutex */
+  /* Take the memory manager mutex.  When the lock fails (see mm_malloc()),
+   * leave the heap as it is: the break does not move, and sbrk() fails.
+   */
 
-  DEBUGVERIFY(mm_lock(heap));
+  if (mm_lock(heap) < 0)
+    {
+      return;
+    }
 
   /* Extend the tlsf pool */
 
@@ -1137,6 +1305,10 @@ mm_initialize_heap(FAR const struct mm_heap_config_s *config)
 
   heap->mm_nokasan = config->nokasan;
 
+#ifdef CONFIG_MM_TASK_HEAP
+  heap->mm_refs = 1;
+#endif
+
   /* Allocate and create TLSF context */
 
   DEBUGASSERT(heapsize > tlsf_size());
@@ -1149,6 +1321,9 @@ mm_initialize_heap(FAR const struct mm_heap_config_s *config)
    */
 
   nxmutex_init(&heap->mm_lock);
+#ifdef CONFIG_BUILD_KERNEL
+  nxmutex_init(&heap->mm_brklock);
+#endif
 
   /* Add the initial region of memory to the heap */
 
@@ -1158,7 +1333,7 @@ mm_initialize_heap(FAR const struct mm_heap_config_s *config)
 #if defined(CONFIG_BUILD_FLAT) || defined(__KERNEL__)
   heap->mm_procfs.name = name;
   heap->mm_procfs.heap = heap;
-#  ifdef CONFIG_MM_BACKTRACE_DEFAULT
+#  ifdef CONFIG_MM_RECORD_STACK_DEFAULT
   heap->mm_procfs.backtrace = true;
 #  endif
   procfs_register_meminfo(&heap->mm_procfs);
@@ -1168,28 +1343,44 @@ mm_initialize_heap(FAR const struct mm_heap_config_s *config)
   return heap;
 }
 
+#ifdef CONFIG_MM_TASK_HEAP
+/****************************************************************************
+ * Name: mm_heap_ref
+ *
+ * Description:
+ *   Add a reference to a task heap and return the new count.
+ *
+ ****************************************************************************/
+
+unsigned int mm_heap_ref(FAR struct mm_heap_s *heap, int delta)
+{
+  return atomic_add(&heap->mm_refs, delta) + delta;
+}
+#endif
+
 #ifdef CONFIG_MM_HEAP_MEMPOOL
 FAR struct mm_heap_s *
 mm_initialize_pool(FAR const struct mm_heap_config_s *config,
-                   FAR const struct mempool_init_s *init)
-{
-  return mm_initialize_pool_initial(config, init, 0);
-}
-
-FAR struct mm_heap_s *
-mm_initialize_pool_initial(FAR const struct mm_heap_config_s *config,
-                           FAR const struct mempool_init_s *init,
-                           size_t initialsize)
+                   FAR const struct mm_pool_config_s *poolconfig)
 {
   FAR struct mm_heap_s *heap;
 #if CONFIG_MM_HEAP_MEMPOOL_THRESHOLD > 0
   size_t poolsize[MEMPOOL_NPOOLS];
-  struct mempool_init_s def;
+#endif
+  struct mm_pool_config_s def;
 
-  if (init == NULL)
+  if (poolconfig)
     {
-      /* Initialize the multiple mempool default parameter */
+      memcpy(&def, poolconfig, sizeof(struct mm_pool_config_s));
+    }
+  else
+    {
+      memset(&def, 0, sizeof(struct mm_pool_config_s));
+    }
 
+#if CONFIG_MM_HEAP_MEMPOOL_THRESHOLD > 0
+  if (def.poolsize == 0 || def.npools == 0)
+    {
       int i;
 
       for (i = 0; i < MEMPOOL_NPOOLS; i++)
@@ -1197,14 +1388,33 @@ mm_initialize_pool_initial(FAR const struct mm_heap_config_s *config,
           poolsize[i] = (i + 1 + MEMPOOL_SKIP) * MEMPOOL_STEP;
         }
 
-      def.poolsize        = poolsize;
-      def.npools          = MEMPOOL_NPOOLS;
-      def.threshold       = CONFIG_MM_HEAP_MEMPOOL_THRESHOLD;
-      def.chunksize       = CONFIG_MM_HEAP_MEMPOOL_CHUNK_SIZE;
-      def.expandsize      = CONFIG_MM_HEAP_MEMPOOL_EXPAND_SIZE;
-      def.dict_expendsize = CONFIG_MM_HEAP_MEMPOOL_DICTIONARY_EXPAND_SIZE;
+      def.poolsize = poolsize;
+      def.npools = MEMPOOL_NPOOLS;
+    }
 
-      init = &def;
+  if (def.threshold == 0)
+    {
+      def.threshold = CONFIG_MM_HEAP_MEMPOOL_THRESHOLD;
+    }
+
+  if (def.chunksize == 0)
+    {
+      def.chunksize = CONFIG_MM_HEAP_MEMPOOL_CHUNK_SIZE;
+    }
+
+  if (def.init_chunksize == 0)
+    {
+      def.init_chunksize = CONFIG_MM_HEAP_MEMPOOL_INIT_CHUNK_SIZE;
+    }
+
+  if (def.expandsize == 0)
+    {
+      def.expandsize = CONFIG_MM_HEAP_MEMPOOL_EXPAND_SIZE;
+    }
+
+  if (def.dict_expandsize == 0)
+    {
+      def.dict_expandsize = CONFIG_MM_HEAP_MEMPOOL_DICTIONARY_EXPAND_SIZE;
     }
 #endif
 
@@ -1212,16 +1422,15 @@ mm_initialize_pool_initial(FAR const struct mm_heap_config_s *config,
 
   /* Initialize the multiple mempool in heap */
 
-  if (init != NULL && init->poolsize != NULL && init->npools != 0)
+  heap->mm_threshold = def.threshold;
+  if (def.poolsize != NULL && def.npools != 0)
     {
-      heap->mm_threshold = init->threshold;
-      heap->mm_mpool     = mempool_multiple_init_initial(config->name,
-                               init->poolsize, init->npools,
-                               (mempool_multiple_alloc_t)mempool_memalign,
-                               (mempool_multiple_alloc_size_t)mm_malloc_size,
-                               (mempool_multiple_free_t)mm_free, heap,
-                               init->chunksize, init->expandsize,
-                               init->dict_expendsize, initialsize);
+      heap->mm_mpool = mempool_multiple_init(config->name,
+                                            &def,
+                                            mempool_memalign,
+                                            mempool_malloc_size,
+                                            mempool_free,
+                                            heap);
     }
 
   return heap;
@@ -1260,10 +1469,14 @@ struct mallinfo mm_mallinfo(FAR struct mm_heap_s *heap)
     {
       /* Retake the mutex for each region to reduce latencies */
 
-      DEBUGVERIFY(mm_lock(heap));
-      tlsf_walk_pool(heap->mm_heapstart[region],
-                     mallinfo_handler, &info);
-      mm_unlock(heap);
+      /* A lock that fails (see mm_malloc()) leaves the region out */
+
+      if (mm_lock(heap) >= 0)
+        {
+          tlsf_walk_pool(heap->mm_heapstart[region],
+                         mallinfo_handler, &info);
+          mm_unlock(heap);
+        }
     }
 #undef region
 
@@ -1293,7 +1506,7 @@ struct mallinfo_task mm_mallinfo_task(FAR struct mm_heap_s *heap,
 #if CONFIG_MM_REGIONS > 1
   int region;
 #else
-#define region 0
+#  define region 0
 #endif
 
   free_delaylist(heap, true);
@@ -1310,10 +1523,14 @@ struct mallinfo_task mm_mallinfo_task(FAR struct mm_heap_s *heap,
     {
       /* Retake the mutex for each region to reduce latencies */
 
-      DEBUGVERIFY(mm_lock(heap));
-      tlsf_walk_pool(heap->mm_heapstart[region],
-                     mallinfo_task_handler, &handle);
-      mm_unlock(heap);
+      /* A lock that fails (see mm_malloc()) leaves the region out */
+
+      if (mm_lock(heap) >= 0)
+        {
+          tlsf_walk_pool(heap->mm_heapstart[region],
+                         mallinfo_task_handler, &handle);
+          mm_unlock(heap);
+        }
     }
 #undef region
 
@@ -1344,7 +1561,7 @@ void mm_memdump(FAR struct mm_heap_s *heap,
 
   memset(&priv, 0, sizeof(struct mm_memdump_priv_s));
 
-#ifdef CONFIG_MM_BACKTRACE_SEQNO
+#ifdef CONFIG_MM_RECORD_SEQNO
   if (dump->seqmin == 0 && dump->seqmax == 0)
     {
       priv.dump.seqmin = 0;
@@ -1412,12 +1629,13 @@ void mm_memdump(FAR struct mm_heap_s *heap,
     }
 #endif
 
-#if CONFIG_MM_BACKTRACE < 0
-  syslog(LOG_INFO, "%12s%*s\n", "Size", BACKTRACE_PTR_FMT_WIDTH, "Address");
-#else
-  syslog(LOG_INFO, "%6s%12s%12s%*s %s\n", "PID", "Size", "Sequence",
-                   BACKTRACE_PTR_FMT_WIDTH, "Address", "Backtrace");
-#endif
+  syslog(LOG_INFO, MEMDUMP_PID_HEADER "%12s" MEMDUMP_SEQNO_HEADER
+         "%*s " MEMDUMP_STACK_HEADER "\n",
+         MEMDUMP_PID_ARG("PID")
+         "Size",
+         MEMDUMP_SEQNO_ARG("Sequence")
+         BACKTRACE_PTR_FMT_WIDTH, "Address"
+         MEMDUMP_STACK_ARG("Backtrace"));
 
   memdump_dump_pool(&priv, heap);
 
@@ -1425,10 +1643,14 @@ void mm_memdump(FAR struct mm_heap_s *heap,
   for (region = 0; region < heap->mm_nregions; region++)
 #endif
     {
-      DEBUGVERIFY(mm_lock(heap));
-      tlsf_walk_pool(heap->mm_heapstart[region],
-                     memdump_handler, &priv);
-      mm_unlock(heap);
+      /* A lock that fails (see mm_malloc()) leaves the region out */
+
+      if (mm_lock(heap) >= 0)
+        {
+          tlsf_walk_pool(heap->mm_heapstart[region],
+                         memdump_handler, &priv);
+          mm_unlock(heap);
+        }
     }
 #undef region
 
@@ -1440,7 +1662,7 @@ void mm_memdump(FAR struct mm_heap_s *heap,
 #endif
 
   syslog(LOG_INFO, "%12s%12s\n", "Total Blks", "Total Size");
-  syslog(LOG_INFO, "%12d%12d\n", priv.info.aordblks, priv.info.uordblks);
+  syslog(LOG_INFO, "%12zu%12zu\n", priv.info.aordblks, priv.info.uordblks);
 }
 
 /****************************************************************************
@@ -1468,8 +1690,8 @@ size_t mm_malloc_size(FAR struct mm_heap_s *heap, FAR void *mem)
     }
 #endif
 
-#if CONFIG_MM_BACKTRACE >= 0
-  return tlsf_block_size(mem) - sizeof(struct memdump_backtrace_s);
+#ifdef CONFIG_MM_RECORD
+  return tlsf_block_size(mem) - sizeof(struct memdump_record_s);
 #else
   return tlsf_block_size(mem);
 #endif
@@ -1513,12 +1735,19 @@ FAR void *mm_malloc(FAR struct mm_heap_s *heap, size_t size)
 
   free_delaylist(heap, false);
 
-  /* Allocate from the tlsf pool */
+  /* Allocate from the tlsf pool.  The wait for the lock of a heap in user
+   * memory ends with ECANCELED when the end of the process cancels the
+   * caller: then there is no memory.
+   */
 
-  DEBUGVERIFY(mm_lock(heap));
-#if CONFIG_MM_BACKTRACE >= 0
+  if (mm_lock(heap) < 0)
+    {
+      return NULL;
+    }
+
+#ifdef CONFIG_MM_RECORD
   ret = tlsf_malloc(heap->mm_tlsf, size +
-                    sizeof(struct memdump_backtrace_s));
+                    sizeof(struct memdump_record_s));
 #else
   ret = tlsf_malloc(heap->mm_tlsf, size);
 #endif
@@ -1540,8 +1769,8 @@ FAR void *mm_malloc(FAR struct mm_heap_s *heap, size_t size)
 
   if (ret)
     {
-#if CONFIG_MM_BACKTRACE >= 0
-      FAR struct memdump_backtrace_s *buf = ret + nodesize;
+#ifdef CONFIG_MM_RECORD
+      FAR struct memdump_record_s *buf = ret + nodesize;
 
       memdump_backtrace(heap, buf);
 #endif
@@ -1608,12 +1837,19 @@ FAR void *mm_memalign(FAR struct mm_heap_s *heap, size_t alignment,
 
   free_delaylist(heap, false);
 
-  /* Allocate from the tlsf pool */
+  /* Allocate from the tlsf pool.  The wait for the lock of a heap in user
+   * memory ends with ECANCELED when the end of the process cancels the
+   * caller: then there is no memory.
+   */
 
-  DEBUGVERIFY(mm_lock(heap));
-#if CONFIG_MM_BACKTRACE >= 0
+  if (mm_lock(heap) < 0)
+    {
+      return NULL;
+    }
+
+#ifdef CONFIG_MM_RECORD
   ret = tlsf_memalign(heap->mm_tlsf, alignment, size +
-                      sizeof(struct memdump_backtrace_s));
+                      sizeof(struct memdump_record_s));
 #else
   ret = tlsf_memalign(heap->mm_tlsf, alignment, size);
 #endif
@@ -1635,8 +1871,8 @@ FAR void *mm_memalign(FAR struct mm_heap_s *heap, size_t alignment,
 
   if (ret)
     {
-#if CONFIG_MM_BACKTRACE >= 0
-      FAR struct memdump_backtrace_s *buf = ret + nodesize;
+#ifdef CONFIG_MM_RECORD
+      FAR struct memdump_record_s *buf = ret + nodesize;
 
       memdump_backtrace(heap, buf);
 #endif
@@ -1685,6 +1921,9 @@ FAR void *mm_realloc(FAR struct mm_heap_s *heap, FAR void *oldmem,
 #ifndef CONFIG_MM_KASAN
   size_t oldsize;
   size_t newsize;
+#  ifdef CONFIG_MM_RECORD_STACK
+  FAR void *oldstack;
+#  endif
 #endif
 
   /* If oldmem is NULL, then realloc is equivalent to malloc */
@@ -1742,14 +1981,25 @@ FAR void *mm_realloc(FAR struct mm_heap_s *heap, FAR void *oldmem,
 
   free_delaylist(heap, false);
 
-  /* Allocate from the tlsf pool */
+  /* Allocate from the tlsf pool.  When the lock fails (see mm_malloc()),
+   * the old memory stays as it is.
+   */
 
-  DEBUGVERIFY(mm_lock(heap));
+  if (mm_lock(heap) < 0)
+    {
+      return NULL;
+    }
+
   oldsize = mm_malloc_size(heap, oldmem);
+#ifdef CONFIG_MM_RECORD_STACK
+  oldstack = ((FAR struct memdump_record_s *)
+              ((FAR char *)oldmem + oldsize))->stack;
+#endif
+
   heap->mm_curused -= oldsize;
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD
   newmem = tlsf_realloc(heap->mm_tlsf, oldmem, size +
-                        sizeof(struct memdump_backtrace_s));
+                        sizeof(struct memdump_record_s));
 #else
   newmem = tlsf_realloc(heap->mm_tlsf, oldmem, size);
 #endif
@@ -1773,9 +2023,12 @@ FAR void *mm_realloc(FAR struct mm_heap_s *heap, FAR void *oldmem,
 
   if (newmem)
     {
-#if CONFIG_MM_BACKTRACE >= 0
-      FAR struct memdump_backtrace_s *buf = newmem + newsize;
+#ifdef CONFIG_MM_RECORD
+      FAR struct memdump_record_s *buf = newmem + newsize;
 
+#  ifdef CONFIG_MM_RECORD_STACK
+      backtrace_remove(oldstack);
+#  endif
       memdump_backtrace(heap, buf);
 #endif
     }
@@ -1830,12 +2083,14 @@ void mm_uninitialize(FAR struct mm_heap_s *heap)
                              heap->mm_curused);
     }
 
-#if defined(CONFIG_FS_PROCFS) && !defined(CONFIG_FS_PROCFS_EXCLUDE_MEMINFO)
-#  if defined(CONFIG_BUILD_FLAT) || defined(__KERNEL__)
+#if defined(CONFIG_FS_PROCFS) && (defined(CONFIG_BUILD_FLAT) || \
+    defined(__KERNEL__)) && !defined(CONFIG_FS_PROCFS_EXCLUDE_MEMINFO)
   procfs_unregister_meminfo(&heap->mm_procfs);
-#  endif
 #endif
   nxmutex_destroy(&heap->mm_lock);
+#ifdef CONFIG_BUILD_KERNEL
+  nxmutex_destroy(&heap->mm_brklock);
+#endif
   tlsf_destroy(&heap->mm_tlsf);
 }
 
@@ -1883,5 +2138,13 @@ size_t mm_heapfree(FAR struct mm_heap_s *heap)
 
 size_t mm_heapfree_largest(FAR struct mm_heap_s *heap)
 {
-  return SIZE_MAX;
+  size_t max_free;
+
+  free_delaylist(heap, true);
+
+  DEBUGVERIFY(mm_lock(heap));
+  max_free = tlsf_largest_free_block(heap->mm_tlsf);
+  mm_unlock(heap);
+
+  return max_free;
 }

@@ -92,7 +92,7 @@
 #  define sensor_data_div(f1, f2) b16divb16((f1), (f2))
 #  define sensor_data_divi(f1, i) b16divi((f1), (i))
 #  define sensor_data_abs(f1)     b16abs((f1))
-#  define sensor_data_sqrt(f1)    b16sqrt((f1))
+#  define sensor_data_sqrt(f1)    ub16sqrtub16((f1))
 #  define sensor_data_usat(f1)    ((f1) < 0 ? b16MAX : (f1))
 #else
 #  define sensor_data_ftof(f1)    ((float)f1)
@@ -786,6 +786,18 @@
 typedef b16_t sensor_data_t;
 #else
 typedef float sensor_data_t;
+#endif
+
+/* Conversion for a sensor_data_t member in a uORB format string, without
+ * the '%', as for the PRI macros of <inttypes.h>: "x:%" SENSOR_DATA_FMT.
+ * It is "hf" for a float, and "pq" for a b16_t, which needs the %pq
+ * extension of CONFIG_LIBC_PRINT_EXTENSION.
+ */
+
+#ifdef CONFIG_SENSORS_USE_B16
+#  define SENSOR_DATA_FMT "pq"
+#else
+#  define SENSOR_DATA_FMT "hf"
 #endif
 
 /* These structures prefixed with sensor_event are sensor data, and member

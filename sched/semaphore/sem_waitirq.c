@@ -36,6 +36,7 @@
 
 #include "sched/sched.h"
 #include "semaphore/semaphore.h"
+#include "task/task.h"
 
 /****************************************************************************
  * Public Functions
@@ -153,20 +154,26 @@ void nxsem_wait_irq(FAR struct tcb_s *wtcb, int errcode)
   DEBUGASSERT(mutex || atomic_read(NXSEM_COUNT(sem)) < 0);
   DEBUGASSERT(!mutex || NXSEM_MBLOCKING(atomic_read(NXSEM_MHOLDER(sem))));
 
-  /* Mutex is never interrupted by a signal or canceled */
+  /* Mutex is never interrupted by a signal or canceled.  Except the wait
+   * for a mutex of user code when the end of the process cancels the
+   * waiter in a system call: the holder can have ended (nxnotify_kcancel()).
+   */
 
-  wakeup = !(mutex && (errcode == EINTR || errcode == ECANCELED));
+  wakeup = !(mutex && (errcode == EINTR || errcode == ECANCELED)) ||
+           nxtask_kcancel_uwait(wtcb);
   if (wakeup)
     {
+      /* Remove task from waiting list before restoring holder priorities so
+       * nxsem_canceled() computes the new highest remaining waiter.
+       */
+
+      dq_rem((FAR dq_entry_t *)wtcb, SEM_WAITLIST(sem));
+
       /* Restore the correct priority of all threads that hold references
        * to this semaphore.
        */
 
       nxsem_canceled(wtcb, sem);
-
-      /* Remove task from waiting list */
-
-      dq_rem((FAR dq_entry_t *)wtcb, SEM_WAITLIST(sem));
 
       /* Restore the semaphore state changed by the previous sem_wait().
        * For mutexes, the holder TID remains unchanged, but the blocking bit
@@ -200,6 +207,12 @@ void nxsem_wait_irq(FAR struct tcb_s *wtcb, int errcode)
       /* Mark the errno value for the thread. */
 
       wtcb->errcode = errcode;
+
+      /* Re-read this_task(): nxsem_canceled() may have already switched
+       * the running task (and updated the saved context) on this CPU.
+       */
+
+      rtcb = this_task();
 
       /* Add the task to ready-to-run task list and
        * perform the context switch if one is needed

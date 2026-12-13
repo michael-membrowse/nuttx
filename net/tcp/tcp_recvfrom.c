@@ -119,7 +119,7 @@ static size_t tcp_recvfrom_newdata(FAR struct net_driver_s *dev,
                                    FAR struct tcp_recvfrom_s *pstate)
 {
   unsigned int offset;
-  size_t recvlen;
+  ssize_t recvlen;
 
   /* Get the length of the data to return */
 
@@ -137,6 +137,12 @@ static size_t tcp_recvfrom_newdata(FAR struct net_driver_s *dev,
   offset = (dev->d_appdata - dev->d_iob->io_data) - dev->d_iob->io_offset;
 
   recvlen = iob_copyout(pstate->ir_buffer, dev->d_iob, recvlen, offset);
+  if (recvlen <= 0)
+    {
+      /* iob_copyout failed or copied nothing, return 0 without trimming. */
+
+      return 0;
+    }
 
   /* Trim the copied buffers */
 
@@ -149,7 +155,7 @@ static size_t tcp_recvfrom_newdata(FAR struct net_driver_s *dev,
 
   tcp_update_recvlen(pstate, recvlen);
 
-  return pstate->ir_flags & MSG_PEEK ? 0: recvlen;
+  return pstate->ir_flags & MSG_PEEK ? 0 : recvlen;
 }
 
 /****************************************************************************
@@ -262,6 +268,15 @@ static inline void tcp_readahead(struct tcp_recvfrom_s *pstate)
        */
 
       recvlen = iob_copyout(pstate->ir_buffer, iob, pstate->ir_buflen, 0);
+      if (recvlen <= 0)
+        {
+          /* Nothing copied out, stop rather than spin on the same IOB. */
+
+          nerr("ERROR: read-ahead copy failed: %d (of %u)\n",
+               recvlen, iob->io_pktlen);
+          break;
+        }
+
       ninfo("Received %d bytes (of %d)\n", recvlen, iob->io_pktlen);
 
       /* Update the accumulated size of the data read */
@@ -860,7 +875,7 @@ static ssize_t tcp_recvfrom_one(FAR struct tcp_conn_s *conn, FAR void *buf,
 
   if (tcp_should_send_recvwindow(conn))
     {
-      netdev_txnotify_dev(conn->dev, TCP_POLL);
+      netdev_txnotify(conn->dev, TCP_POLL);
     }
 
   tcp_notify_recvcpu(conn);

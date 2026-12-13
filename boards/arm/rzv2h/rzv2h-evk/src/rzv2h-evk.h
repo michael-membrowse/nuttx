@@ -1,4 +1,5 @@
 /****************************************************************************
+
  * boards/arm/rzv2h/rzv2h-evk/src/rzv2h-evk.h
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -111,6 +112,46 @@ int board_rptun_initialize(void);
 
 #ifdef CONFIG_ARCH_BUTTONS
 void board_button_initialize(void);
+#endif
+
+/****************************************************************************
+
+ * Name: board_spi_initialize
+ *
+ * Description:
+ *   Initialize SPI buses
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_RZV2H_SPI_B
+int board_spi_initialize(void);
+#endif
+
+/****************************************************************************
+ * Name: board_sci_spi_initialize
+ *
+ * Description:
+ *   Initialize SCI_B SPI buses
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_RZV2H_SCI_SPI
+int board_sci_spi_initialize(void);
+#endif
+
+/****************************************************************************
+ * Name: rzv2h_adc_setup
+ *
+ * Description:
+ *   Initialize the selected ADC0 channels and register /dev/adc0.
+ *
+ * Return Value:
+ *   OK on success; a negated errno value on failure.
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_RZV2H_ADC
+int rzv2h_adc_setup(void);
 #endif
 
 /****************************************************************************

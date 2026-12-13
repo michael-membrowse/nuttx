@@ -701,7 +701,7 @@ static inline int userfs_rmdir_dispatch(FAR struct userfs_info_s *info,
 
   /* Verify the request size */
 
-  if (reqlen < SIZEOF_USERFS_MKDIR_REQUEST_S(0))
+  if (reqlen < SIZEOF_USERFS_RMDIR_REQUEST_S(0))
     {
       return -EINVAL;
     }
@@ -712,7 +712,7 @@ static inline int userfs_rmdir_dispatch(FAR struct userfs_info_s *info,
       return -EINVAL;
     }
 
-  expected = SIZEOF_USERFS_MKDIR_REQUEST_S(pathlen);
+  expected = SIZEOF_USERFS_RMDIR_REQUEST_S(pathlen);
   if (expected > reqlen)
     {
       return -EINVAL;
@@ -1070,16 +1070,16 @@ static inline int userfs_link_dispatch(FAR struct userfs_info_s *info,
       return -EINVAL;
     }
 
-  path1len  = strlen(req->relpath1);
+  path1len  = strlen(req->relpath1) + 1;
   newoffset = req->newoffset;
 
-  if (path1len >= newoffset)
+  if (path1len > newoffset)
     {
       return -EINVAL;
     }
 
   relpath2 = &req->relpath1[newoffset];
-  path2len = strlen(relpath2);
+  path2len = strlen(relpath2) + 1;
 
   if ((path2len + newoffset) > info->mxwrite)
     {
@@ -1087,7 +1087,7 @@ static inline int userfs_link_dispatch(FAR struct userfs_info_s *info,
     }
 
   expected = SIZEOF_USERFS_LINK_REQUEST_S(newoffset, path2len);
-  if (expected >= reqlen)
+  if (expected > reqlen)
     {
       return -EINVAL;
     }
@@ -1131,16 +1131,16 @@ static inline int userfs_symlink_dispatch(FAR struct userfs_info_s *info,
       return -EINVAL;
     }
 
-  path1len  = strlen(req->path1);
+  path1len  = strlen(req->path1) + 1;
   newoffset = req->newoffset;
 
-  if (path1len >= newoffset)
+  if (path1len > newoffset)
     {
       return -EINVAL;
     }
 
   relpath2 = &req->path1[newoffset];
-  path2len = strlen(relpath2);
+  path2len = strlen(relpath2) + 1;
 
   if ((path2len + newoffset) > info->mxwrite)
     {
@@ -1148,7 +1148,7 @@ static inline int userfs_symlink_dispatch(FAR struct userfs_info_s *info,
     }
 
   expected = SIZEOF_USERFS_SYMLINK_REQUEST_S(newoffset, path2len);
-  if (expected >= reqlen)
+  if (expected > reqlen)
     {
       return -EINVAL;
     }
@@ -1191,14 +1191,14 @@ static inline int userfs_readlink_dispatch(FAR struct userfs_info_s *info,
       return -EINVAL;
     }
 
-  pathlen = strlen(req->relpath);
+  pathlen = strlen(req->relpath) + 1;
   if (pathlen > info->mxwrite)
     {
       return -EINVAL;
     }
 
   expected = SIZEOF_USERFS_READLINK_REQUEST_S(pathlen);
-  if (expected >= reqlen)
+  if (expected > reqlen)
     {
       return -EINVAL;
     }
@@ -1249,14 +1249,14 @@ static inline int userfs_lstat_dispatch(FAR struct userfs_info_s *info,
       return -EINVAL;
     }
 
-  pathlen = strlen(req->relpath);
+  pathlen = strlen(req->relpath) + 1;
   if (pathlen > info->mxwrite)
     {
       return -EINVAL;
     }
 
   expected = SIZEOF_USERFS_LSTAT_REQUEST_S(pathlen);
-  if (expected >= reqlen)
+  if (expected > reqlen)
     {
       return -EINVAL;
     }

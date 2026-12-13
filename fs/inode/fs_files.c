@@ -32,6 +32,7 @@
 #include <assert.h>
 #include <execinfo.h>
 #include <sched.h>
+#include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <nuttx/debug.h>
@@ -330,6 +331,9 @@ static void fdlist_install(FAR struct fdlist *list, int fd,
 {
   FAR struct file *filep1;
   FAR struct fd *fdp1;
+#ifdef CONFIG_FS_BACKTRACE
+  FAR void *backtrace;
+#endif
   irqstate_t flags;
   int l1;
   int l2;
@@ -344,7 +348,10 @@ static void fdlist_install(FAR struct fdlist *list, int fd,
   fdp1->f_file = filep;
   file_ref(filep);
   fdp1->f_cloexec = !!(oflags & O_CLOEXEC);
-  FS_ADD_BACKTRACE(fdp1);
+#ifdef CONFIG_FS_BACKTRACE
+  backtrace = fdp1->f_backtrace;
+  fdp1->f_backtrace = NULL;
+#endif
   if (copy)
     {
 #ifdef CONFIG_FDSAN
@@ -356,6 +363,13 @@ static void fdlist_install(FAR struct fdlist *list, int fd,
     }
 
   spin_unlock_irqrestore_notrace(&list->fl_lock, flags);
+
+  /* backtrace_record() may grow its pool, so not under fl_lock */
+
+  FS_ADD_BACKTRACE(fdp1);
+#ifdef CONFIG_FS_BACKTRACE
+  backtrace_remove(backtrace);
+#endif
   file_put(filep1);
 }
 
@@ -468,7 +482,7 @@ void fdlist_init(FAR struct fdlist *list)
  ****************************************************************************/
 
 #ifdef CONFIG_SCHED_DUMP_FDLIST
-#  if CONFIG_FS_BACKTRACE > 0
+#  ifdef CONFIG_FS_BACKTRACE
 #    define FDLIST_BACKTRACE_HEADER    " BACKTRACE"
 #    define FDLIST_BACKTRACE_FORMAT    " %s"
 #    define FDLIST_BACKTRACE_ARG(b)    , (b)
@@ -500,8 +514,10 @@ void fdlist_dump(FAR struct fdlist *list)
       FAR struct fd *fdp;
       FAR struct file *filep;
 
-#if CONFIG_FS_BACKTRACE > 0
-      char buf[BACKTRACE_BUFFER_SIZE(CONFIG_FS_BACKTRACE)];
+#ifdef CONFIG_FS_BACKTRACE
+      char buf[BACKTRACE_BUFFER_SIZE(CONFIG_LIBC_BACKTRACE_DEPTH)] = "";
+      FAR void **backtrace;
+      int size;
 #endif
 
       /* Is there an inode associated with the file descriptor? */
@@ -516,9 +532,12 @@ void fdlist_dump(FAR struct fdlist *list)
           path[0] = '\0';
         }
 
-#if CONFIG_FS_BACKTRACE > 0
-      backtrace_format(buf, sizeof(buf), fdp->f_backtrace,
-                       CONFIG_FS_BACKTRACE);
+#ifdef CONFIG_FS_BACKTRACE
+      backtrace = backtrace_get(fdp->f_backtrace, &size);
+      if (backtrace != NULL)
+        {
+          backtrace_format(buf, sizeof(buf), backtrace, size);
+        }
 #endif
 
       syslog(LOG_INFO, "%-4d%-4d%-8d%-5x%-10ld%-14s"
@@ -572,6 +591,11 @@ void fdlist_free(FAR struct fdlist *list)
         {
           FAR struct fd *fdp = &fds[i][j];
           FAR struct file *filep = fdlist_clear_slot(fdp);
+
+          if (filep != NULL)
+            {
+              FS_REMOVE_BACKTRACE(fdp);
+            }
 
           file_put(filep);
         }
@@ -1064,6 +1088,14 @@ int fdlist_close(FAR struct fdlist *list, int fd)
   FAR struct fd   *fdp;
   int ret;
 
+#ifdef CONFIG_DEBUG_FS_WARN
+  if (fd >= 0 && fd <= 2)
+    {
+      fwarn("Attempt to close fd %d\n", fd);
+      sched_dumpstack(gettid());
+    }
+#endif
+
   ret = fdlist_get2(list, fd, &filep, &fdp);
   if (ret < 0)
     {
@@ -1073,6 +1105,7 @@ int fdlist_close(FAR struct fdlist *list, int fd)
   /* Perform the protected close operation */
 
   fdlist_uninstall(list, fdp);
+  FS_REMOVE_BACKTRACE(fdp);
 
   /* fdlist_get2 will increase the reference count, there call
    * file_put reduce reference count.

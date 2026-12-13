@@ -90,7 +90,6 @@ const struct procfs_operations g_acpi_operations =
   acpi_read,       /* read */
   NULL,            /* write */
   NULL,            /* poll */
-  NULL,            /* dup */
 
   acpi_opendir,    /* opendir */
   acpi_closedir,   /* closedir */
@@ -162,8 +161,14 @@ static int acpi_open(struct file *filep, const char *relpath,
     }
 
   len = acpi_table_get(relpath, &acpifile->data);
+  if (len < 0)
+    {
+      kmm_free(acpifile);
+      return len;
+    }
+
   acpifile->length = len;
-  filep->f_pos     =  0;
+  filep->f_pos     = 0;
 
   /* Save the attributes as the open-specific state in filep->f_priv */
 

@@ -211,11 +211,13 @@ const struct mountpt_operations g_nfs_operations =
   nfs_write,                    /* write */
   nfs_seek,                     /* seek */
   nfs_ioctl,                    /* ioctl */
-  NULL,                         /* mmap */
   nfs_truncate,                 /* truncate */
   NULL,                         /* poll */
   NULL,                         /* readv */
   NULL,                         /* writev */
+#ifdef CONFIG_FS_FILEMAP
+  NULL,                         /* mmap */
+#endif
 
   nfs_sync,                     /* sync */
   nfs_dup,                      /* dup */
@@ -3175,6 +3177,13 @@ static int nfs_symlink(FAR struct inode *mountpt,
   /* Get the mountpoint private data from the inode structure */
 
   nmp = mountpt->i_private;
+
+  /* SYMLINK3args.target_path holds at most NFS_MAXPATHLEN bytes */
+
+  if (strlen(target) > NFS_MAXPATHLEN)
+    {
+      return -ENAMETOOLONG;
+    }
 
   /* Allocate buffer for filename */
 

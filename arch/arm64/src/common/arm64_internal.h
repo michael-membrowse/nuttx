@@ -36,6 +36,7 @@
 #  include <stdint.h>
 #  include <syscall.h>
 #endif
+#include <nuttx/irq.h>
 
 #include "arm64_arch.h"
 
@@ -108,6 +109,16 @@
       sys_call0(SYS_restore_context); \
     } \
   while (1)
+
+#ifdef CONFIG_ARCH_SHADOW_STACK
+#  define IDLETHREAD_SHADOW STACKFRAME_ALIGN_DOWN( \
+          CONFIG_ARCH_STACK_SPLIT_RATIO * (CONFIG_IDLETHREAD_STACKSIZE >> 7))
+#  define INTERRUPTSTACK_SHADOW STACKFRAME_ALIGN_DOWN( \
+          CONFIG_ARCH_STACK_SPLIT_RATIO * (CONFIG_ARCH_INTERRUPTSTACK >> 7))
+#else
+#  define IDLETHREAD_SHADOW 0
+#  define INTERRUPTSTACK_SHADOW 0
+#endif
 
 /****************************************************************************
  * Public Types
@@ -260,10 +271,8 @@ void arm64_secondary_start(void);
 
 /* Boot sequence functions called from arm64_head.S */
 
-void arm64_boot_el3_init(void);
-void arm64_boot_el3_get_next_el(uint64_t switch_addr);
-void arm64_boot_el2_init(void);
-void arm64_boot_el1_init(void);
+void arm64_boot_elx_init(void);
+void arm64_boot_elx_downgrade(uint64_t switch_addr);
 void arm64_boot_primary_c_routine(void);
 
 /* Signal handling **********************************************************/

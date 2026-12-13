@@ -371,6 +371,7 @@ static bool IRAM_ATTR is_in_isr_wrapper(void);
 static int IRAM_ATTR cause_sw_intr_to_core_wrapper(int core_id, int intr_no);
 static void *malloc_wrapper(size_t size);
 static void *malloc_internal_wrapper(size_t size);
+static void free_wrapper(void *p);
 static int32_t IRAM_ATTR read_mac_wrapper(uint8_t mac[6]);
 static void IRAM_ATTR srand_wrapper(unsigned int seed);
 static int IRAM_ATTR rand_wrapper(void);
@@ -549,7 +550,7 @@ static struct osi_funcs_s g_osi_funcs_ro =
   ._cause_sw_intr_to_core = cause_sw_intr_to_core_wrapper,
   ._malloc = malloc_wrapper,
   ._malloc_internal = malloc_internal_wrapper,
-  ._free = free,
+  ._free = free_wrapper,
   ._read_efuse_mac = read_mac_wrapper,
   ._srand = srand_wrapper,
   ._rand = rand_wrapper,
@@ -1629,6 +1630,30 @@ static void *malloc_internal_wrapper(size_t size)
 }
 
 /****************************************************************************
+ * Name: free_wrapper
+ *
+ * Description:
+ *   Free a buffer obtained from malloc_wrapper() or
+ *   malloc_internal_wrapper().  Both allocate from the kernel heap, so
+ *   the controller must release them with kmm_free(): with a separate
+ *   kernel heap (CONFIG_MM_KERNEL_HEAP, selected by
+ *   CONFIG_ESP32_SPIRAM_USER_HEAP), libc free() would hand a kernel-heap
+ *   block to the user heap.
+ *
+ * Input Parameters:
+ *   p - buffer to free
+ *
+ * Returned Value:
+ *   None
+ *
+ ****************************************************************************/
+
+static void free_wrapper(void *p)
+{
+  kmm_free(p);
+}
+
+/****************************************************************************
  * Name: read_mac_wrapper
  *
  * Description:
@@ -2359,7 +2384,7 @@ static int32_t esp_task_create_pinned_to_core(void *entry,
         }
 
 #ifdef CONFIG_SMP
-      if (core_id < CONFIG_SMP_NCPUS)
+      if (core_id < CPU_SETSIZE)
         {
           CPU_ZERO(&cpuset);
           CPU_SET(core_id, &cpuset);
@@ -2711,7 +2736,7 @@ static void bt_controller_deinit_internal(void)
 
   if (g_osi_funcs_p)
     {
-      free(g_osi_funcs_p);
+      kmm_free(g_osi_funcs_p);
       g_osi_funcs_p = NULL;
     }
 

@@ -98,8 +98,6 @@ static ssize_t skel_read(FAR struct file *filep, FAR char *buffer,
 
 static ssize_t skel_write(FAR struct file *filep, FAR const char *buffer,
                  size_t buflen);
-static int     skel_dup(FAR const struct file *oldp,
-                 FAR struct file *newp);
 
 static int     skel_opendir(FAR const char *relpath,
                  FAR struct fs_dirent_s **dir);
@@ -107,8 +105,6 @@ static int     skel_closedir(FAR struct fs_dirent_s *dir);
 static int     skel_readdir(FAR struct fs_dirent_s *dir,
                             FAR struct dirent *entry);
 static int     skel_rewinddir(FAR struct fs_dirent_s *dir);
-
-static int     skel_stat(FAR const char *relpath, FAR struct stat *buf);
 
 /****************************************************************************
  * Private Data
@@ -138,14 +134,10 @@ const struct procfs_operations skel_procfsoperations =
 #endif
   NULL,            /* poll */
 
-  skel_dup,        /* dup */
-
   skel_opendir,    /* opendir */
   skel_closedir,   /* closedir */
   skel_readdir,    /* readdir */
   skel_rewinddir,  /* rewinddir */
-
-  skel_stat        /* stat */
 };
 
 /****************************************************************************
@@ -295,45 +287,6 @@ static ssize_t skel_write(FAR struct file *filep, FAR const char *buffer,
 }
 
 /****************************************************************************
- * Name: skel_dup
- *
- * Description:
- *   Duplicate open file data in the new file structure.
- *
- ****************************************************************************/
-
-static int skel_dup(FAR const struct file *oldp, FAR struct file *newp)
-{
-  FAR struct skel_file_s *oldpriv;
-  FAR struct skel_file_s *newpriv;
-
-  finfo("Dup %p->%p\n", oldp, newp);
-
-  /* Recover our private data from the old struct file instance */
-
-  oldpriv = (FAR struct skel_file_s *)oldp->f_priv;
-  DEBUGASSERT(oldpriv);
-
-  /* Allocate a new container to hold the task and attribute selection */
-
-  newpriv = fs_heap_zalloc(sizeof(struct skel_file_s));
-  if (!newpriv)
-    {
-      ferr("ERROR: Failed to allocate file attributes\n");
-      return -ENOMEM;
-    }
-
-  /* The copy the file attribute from the old attributes to the new */
-
-  memcpy(newpriv, oldpriv, sizeof(struct skel_file_s));
-
-  /* Save the new attributes in the new file structure */
-
-  newp->f_priv = (FAR void *)newpriv;
-  return OK;
-}
-
-/****************************************************************************
  * Name: skel_opendir
  *
  * Description:
@@ -467,40 +420,5 @@ static int skel_rewinddir(FAR struct fs_dirent_s *dir)
   priv->base.index = 0;
   return OK;
 }
-
-/****************************************************************************
- * Name: skel_stat
- *
- * Description: Return information about a file or directory
- *
- ****************************************************************************/
-
-static int skel_stat(FAR const char *relpath, FAR struct stat *buf)
-{
-  int ret = -ENOENT;
-
-  /* TODO:  Decide if the relpath is valid and if it is a file
-   *        or a directory and set it's permissions.
-   */
-
-  memset(buf, 0, sizeof(struct stat));
-  buf->st_mode = S_IFDIR | S_IROTH | S_IRGRP | S_IRUSR |
-                 S_IXOTH | S_IXGRP | S_IXUSR;
-
-  /* TODO:  Set S_IFREG if the relpath refers to a file.
-   * TODO:  If the skel_write() method is supported, then stat must also
-   *        report S_IWOTH | S_IWGRP | S_IWUSR for files (but not for
-   *        directories) as well.
-   * TODO:  Other 'struct buf' settings may be appropriate (optional)
-   */
-
-  ret = OK;
-
-  return ret;
-}
-
-/****************************************************************************
- * Public Functions
- ****************************************************************************/
 
 #endif /* !CONFIG_DISABLE_MOUNTPOINT && CONFIG_FS_PROCFS */

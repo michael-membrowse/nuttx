@@ -66,7 +66,7 @@
  ****************************************************************************/
 
 static volatile bool g_cpu1_boot;
-extern int sam4cm_smp_call_handler(int irq, void *c, void *arg);
+extern int sam4cm_cpu_call_handler(int irq, void *c, void *arg);
 
 /****************************************************************************
  * Public Functions
@@ -110,8 +110,8 @@ static void cpu1_boot(void)
       /* Enable : write-only */
 
       putreg32(0x1, SAM_IPC1_IECR);
-      irq_attach(SAM_IRQ_SMP_CALL1, sam4cm_smp_call_handler, NULL);
-      up_enable_irq(SAM_IRQ_SMP_CALL1);
+      irq_attach(SAM_IRQ_CPU_CALL1, sam4cm_cpu_call_handler, NULL);
+      up_enable_irq(SAM_IRQ_CPU_CALL1);
     }
 
   g_cpu1_boot = true;
@@ -142,11 +142,11 @@ static void cpu1_boot(void)
  *   initialized.
  *
  *   The OS initialization logic calls this function repeatedly until each
- *   CPU has been started, 1 through (CONFIG_SMP_NCPUS-1).
+ *   CPU has been started, 1 through (CPU_SETSIZE-1).
  *
  * Input Parameters:
  *   cpu - The index of the CPU being started.  This will be a numeric
- *         value in the range of one to (CONFIG_SMP_NCPUS-1).
+ *         value in the range of one to (CPU_SETSIZE-1).
  *         (CPU 0 is already active)
  *
  * Returned Value:
@@ -218,8 +218,8 @@ int up_cpu_start(int cpu)
   sam_ipc0_enableclk();
   putreg32(0x1, SAM_IPC0_ICCR); /* clear : write-only */
   putreg32(0x1, SAM_IPC0_IECR); /* enable : write-only */
-  irq_attach(SAM_IRQ_SMP_CALL0, sam4cm_smp_call_handler, NULL);
-  up_enable_irq(SAM_IRQ_SMP_CALL0);
+  irq_attach(SAM_IRQ_CPU_CALL0, sam4cm_cpu_call_handler, NULL);
+  up_enable_irq(SAM_IRQ_CPU_CALL0);
 
   while (!g_cpu1_boot);
 

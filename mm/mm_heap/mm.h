@@ -37,6 +37,7 @@
 #include <nuttx/mm/mm.h>
 
 #include <assert.h>
+#include <execinfo.h>
 #include <sys/types.h>
 #include <stdbool.h>
 #include <string.h>
@@ -72,39 +73,44 @@
 #  define MM_MAX_SHIFT    (22)  /*  4 Mb */
 #endif
 
-#if CONFIG_MM_BACKTRACE == 0
-#  define MM_ADD_BACKTRACE(heap, ptr) \
+#ifdef CONFIG_MM_RECORD_PID
+#  define MM_RECORD_PID(node, tid) ((node)->pid = tid)
+#else
+#  define MM_RECORD_PID(node, tid)
+#endif
+
+#ifdef CONFIG_MM_RECORD_STACK
+#  define MM_RECORD_STACK(node, tid) \
+    do \
+      { \
+        if ((heap)->mm_procfs.backtrace) \
+          { \
+            (node)->stack = backtrace_record(CONFIG_MM_RECORD_STACK_SKIP); \
+          } \
+        else \
+          { \
+            (node)->stack = NULL; \
+          } \
+      } \
+    while (0)
+#else
+#  define MM_RECORD_STACK(node, tid)
+#endif
+
+#ifdef CONFIG_MM_RECORD
+#  define MM_RECORD(heap, ptr) \
      do \
        { \
          FAR struct mm_allocnode_s *tmp = (FAR struct mm_allocnode_s *)(ptr); \
-         tmp->pid = _SCHED_GETTID(); \
+         pid_t tid = _SCHED_GETTID(); \
+         UNUSED(tid); \
          MM_INCSEQNO(tmp); \
-       } \
-     while (0)
-#elif CONFIG_MM_BACKTRACE > 0
-#  define MM_ADD_BACKTRACE(heap, ptr) \
-     do \
-       { \
-         FAR struct mm_allocnode_s *tmp = (FAR struct mm_allocnode_s *)(ptr); \
-         tmp->pid = _SCHED_GETTID(); \
-         if ((heap)->mm_procfs.backtrace) \
-           { \
-             int n = sched_backtrace(tmp->pid, tmp->backtrace, CONFIG_MM_BACKTRACE, \
-                                     CONFIG_MM_BACKTRACE_SKIP); \
-             if (n < CONFIG_MM_BACKTRACE) \
-               { \
-                 tmp->backtrace[n] = NULL; \
-               } \
-           } \
-         else \
-           { \
-             tmp->backtrace[0] = NULL; \
-           } \
-         MM_INCSEQNO(tmp); \
+         MM_RECORD_PID(tmp, tid); \
+         MM_RECORD_STACK(tmp, tid); \
        } \
      while (0)
 #else
-#  define MM_ADD_BACKTRACE(heap, ptr)
+#  define MM_RECORD(heap, ptr)
 #endif
 
 /* All other definitions derive from these two */
@@ -174,15 +180,15 @@ struct mm_allocnode_s
 {
   mmsize_t preceding;                       /* Physical preceding chunk size */
   mmsize_t size;                            /* Size of this chunk */
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
   pid_t pid;                                /* The pid for caller */
-#  ifdef CONFIG_MM_BACKTRACE_SEQNO
-  unsigned long seqno;                      /* The sequence of memory malloc */
-#  endif
-#  if CONFIG_MM_BACKTRACE > 0
-  FAR void *backtrace[CONFIG_MM_BACKTRACE]; /* The backtrace buffer for caller */
-#  endif
 #endif
+#ifdef CONFIG_MM_RECORD_SEQNO
+  unsigned long seqno;                      /* The sequence of memory malloc */
+#endif
+#ifdef CONFIG_MM_RECORD_STACK
+  FAR void *stack;                          /* The backtrace buffer for caller */
+# endif
 };
 
 /* This describes a free chunk */
@@ -191,12 +197,14 @@ struct mm_freenode_s
 {
   mmsize_t preceding;                       /* Physical preceding chunk size */
   mmsize_t size;                            /* Size of this chunk */
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
   pid_t pid;                                /* The pid for caller */
+#endif
+#ifdef CONFIG_MM_RECORD_SEQNO
   unsigned long seqno;                      /* The sequence of memory malloc */
-#  if CONFIG_MM_BACKTRACE > 0
-  FAR void *backtrace[CONFIG_MM_BACKTRACE]; /* The backtrace buffer for caller */
-#  endif
+#endif
+#ifdef CONFIG_MM_RECORD_STACK
+  FAR void *stack;                          /* The backtrace buffer for caller */
 #endif
   FAR struct mm_freenode_s *flink;          /* Supports a doubly linked list */
   FAR struct mm_freenode_s *blink;
@@ -224,11 +232,7 @@ struct mm_delayhead_s
 #endif
 };
 
-#ifdef CONFIG_SMP
-typedef struct mm_delayhead_s mm_delaylist_t[CONFIG_SMP_NCPUS];
-#else
-typedef struct mm_delayhead_s mm_delaylist_t;
-#endif
+typedef struct mm_delayhead_s mm_delaylist_t[CPU_SETSIZE];
 
 /* This describes one heap (possibly with multiple regions) */
 
@@ -237,6 +241,12 @@ struct mm_heap_s
   /* Mutex for controlling access to this heap */
 
   mutex_t mm_lock;
+
+#ifdef CONFIG_BUILD_KERNEL
+  /* Mutex for the growth of the heap with sbrk() */
+
+  mutex_t mm_brklock;
+#endif
 
   /* This is the size of the heap provided to mm */
 
@@ -284,6 +294,12 @@ struct mm_heap_s
   /* Kasan is disable or enable for this heap */
 
   bool mm_nokasan;
+
+#ifdef CONFIG_MM_TASK_HEAP
+  /* Number of task groups sharing this heap */
+
+  unsigned int mm_refs;
+#endif
 };
 
 /* This describes the callback for mm_foreach */
@@ -391,11 +407,7 @@ void mm_addfreechunk(FAR struct mm_heap_s *heap,
 static inline_function
 FAR struct mm_delayhead_s *get_delayhead(FAR struct mm_heap_s *heap)
 {
-#ifdef CONFIG_SMP
-  return &heap->delay[this_cpu()];
-#else
-  return &heap->delay;
-#endif
+  return &heap->delay[CPU_SETSIZE > 1 ? this_cpu() : 0];
 }
 
 #endif /* __MM_MM_HEAP_MM_H */

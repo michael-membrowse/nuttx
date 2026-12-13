@@ -73,8 +73,10 @@ struct mallinfo
 
 struct malltask
 {
+  /* Negative pid means differently. See include/malloc.h */
+
   pid_t pid; /* Process id */
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_SEQNO
   unsigned long seqmin; /* The minimum sequence */
   unsigned long seqmax; /* The maximum sequence */
 #endif
@@ -82,8 +84,8 @@ struct malltask
 
 struct mallinfo_task
 {
-  int aordblks; /* This is the number of allocated (in use) chunks for task */
-  int uordblks; /* This is the total size of memory occupied for task */
+  size_t aordblks; /* This is the number of allocated (in use) chunks for task */
+  size_t uordblks; /* This is the total size of memory occupied for task */
 };
 
 /****************************************************************************

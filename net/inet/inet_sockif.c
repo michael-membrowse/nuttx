@@ -80,6 +80,16 @@ union sockaddr_u
 #  define INET_HAVE_SNDBUF 1
 #endif
 
+/* A 6LoWPAN TCP send does not use the write buffers.  It sends only the
+ * data of an IPv6 socket, and it looks up the device again at each send.
+ */
+
+#ifdef CONFIG_NET_6LOWPAN
+#  define INET_TCP_SIXLOWPAN(psock) ((psock)->s_domain == PF_INET6)
+#else
+#  define INET_TCP_SIXLOWPAN(psock) false
+#endif
+
 /****************************************************************************
  * Private Function Prototypes
  ****************************************************************************/
@@ -258,6 +268,22 @@ static int inet_udp_alloc(FAR struct socket *psock)
   DEBUGASSERT(conn->crefs == 0);
   conn->crefs = 1;
 
+#ifdef CONFIG_NET_SOCKOPTS
+#ifdef CONFIG_NET_IGMP
+  if (psock->s_domain == PF_INET)
+    {
+      _SO_SETOPT(conn->sconn.s_options, IP_MULTICAST_LOOP);
+    }
+#endif /* CONFIG_NET_IGMP */
+
+#ifdef CONFIG_NET_MLD
+  if (psock->s_domain == PF_INET6)
+    {
+      _SO_SETOPT(conn->sconn.s_options, IPV6_MULTICAST_LOOP);
+    }
+#endif /* CONFIG_NET_MLD */
+#endif /* CONFIG_NET_SOCKOPTS */
+
   /* Save the pre-allocated connection in the socket structure */
 
   psock->s_conn = conn;
@@ -366,12 +392,31 @@ static sockcaps_t inet_sockcaps(FAR struct socket *psock)
        */
 
       case SOCK_STREAM:
+#  ifdef CONFIG_NET_TCP_WRITE_BUFFERS
+        /* The write buffers copy the data before the send returns */
+
+        if (!INET_TCP_SIXLOWPAN(psock))
+          {
+            return SOCKCAP_NONBLOCKING | SOCKCAP_CONNSTATE |
+                   SOCKCAP_SENDCOPY;
+          }
+#  endif
+
         return SOCKCAP_NONBLOCKING | SOCKCAP_CONNSTATE;
 #endif
 
 #ifdef NET_UDP_HAVE_STACK
       case SOCK_DGRAM:
+#  if defined(CONFIG_NET_UDP_WRITE_BUFFERS) && !defined(CONFIG_NET_6LOWPAN)
+        /* The write buffers copy the data before the send returns.  A
+         * 6LoWPAN UDP send does not use them, and it picks the device by
+         * the address of each sendto(), also on an IPv4 socket.
+         */
+
+        return SOCKCAP_NONBLOCKING | SOCKCAP_SENDCOPY;
+#  else
         return SOCKCAP_NONBLOCKING;
+#  endif
 #endif
 
       default:
@@ -1751,7 +1796,8 @@ static ssize_t inet_send(FAR struct socket *psock, FAR const void *buf,
               /* UDP/IP packet send */
 
               ret = _SS_ISCONNECTED(conn->s_flags) ?
-                psock_udp_sendto(psock, buf, len, 0, NULL, 0) : -ENOTCONN;
+                psock_udp_sendto(psock, buf, len, flags, NULL, 0) :
+                -ENOTCONN;
             }
 #endif /* NET_UDP_HAVE_STACK */
 
@@ -1759,7 +1805,7 @@ static ssize_t inet_send(FAR struct socket *psock, FAR const void *buf,
           /* Only UDP/IP packet send */
 
           ret = _SS_ISCONNECTED(conn->s_flags) ?
-            psock_udp_sendto(psock, buf, len, 0, NULL, 0) : -ENOTCONN;
+            psock_udp_sendto(psock, buf, len, flags, NULL, 0) : -ENOTCONN;
 #else
           ret = -ENOSYS;
 #endif /* CONFIG_NET_6LOWPAN */
@@ -2485,6 +2531,15 @@ inet_sockif(sa_family_t family, int type, int protocol)
 
   if (family == PF_INET && (type == SOCK_DGRAM || type == SOCK_RAW) &&
       protocol == IPPROTO_ICMP)
+    {
+      return &g_icmp_sockif;
+    }
+  else
+#endif
+#if defined(HAVE_PFINET_SOCKETS) && defined(CONFIG_NET_IGMP_SOCKET)
+  /* PF_INET, raw IGMP sockets share the ICMP socket interface */
+
+  if (family == PF_INET && type == SOCK_RAW && protocol == IPPROTO_IGMP)
     {
       return &g_icmp_sockif;
     }

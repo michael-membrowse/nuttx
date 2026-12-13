@@ -172,11 +172,13 @@ static const struct file_operations g_hdc1008fops =
   hdc1008_write,    /* write */
   NULL,             /* seek */
   hdc1008_ioctl,    /* ioctl */
-  NULL,             /* mmap */
   NULL,             /* truncate */
   NULL,             /* poll */
   NULL,             /* readv */
   NULL              /* writev */
+#ifdef CONFIG_FS_FILEMAP
+  , NULL            /* mmap */
+#endif
 #ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
   , hdc1008_unlink  /* unlink */
 #endif
@@ -720,7 +722,7 @@ static int hdc1008_measure_current_mode(struct hdc1008_dev_s *priv,
         break;
     }
 
-    return ret;
+  return ret;
 }
 
 /****************************************************************************
@@ -809,6 +811,7 @@ static int hdc1008_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
       case SNIOC_GET_CONFIGURATION:
         {
           uint16_t reg;
+
           ret = hdc1008_getreg(priv, HDC1008_REG_CONFIGURATION, &reg);
           if (ret >= 0)
             {
@@ -822,9 +825,12 @@ static int hdc1008_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
       case SNIOC_MEASURE:
         {
           struct hdc1008_conv_data_s data;
+
           ret = hdc1008_measure_current_mode(priv, &data);
           if (ret >= 0)
-            memcpy((struct hdc1008_conv_data_s *)arg, &data, sizeof(data));
+            {
+              memcpy((struct hdc1008_conv_data_s *)arg, &data, sizeof(data));
+            }
           break;
         }
 

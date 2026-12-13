@@ -131,6 +131,12 @@ static void nxtask_reset_task(FAR struct tcb_s *tcb, bool remove)
   sigemptyset(&tcb->sigprocmask); /* Reset sigprocmask */
 #endif
 
+#ifdef HAVE_TASK_KCANCEL
+  /* A cancellation in a system call does not apply to the new start */
+
+  tcb->kcancel = 0;
+#endif
+
   /* Reset the current task priority  */
 
   tcb->sched_priority = tcb->init_priority;
@@ -244,7 +250,7 @@ static int nxtask_restart(pid_t pid)
           arg.need_restore = true;
         }
 
-      nxsched_smp_call_single(tcb->cpu, restart_handler, &arg);
+      nxsched_cpu_call_single(tcb->cpu, restart_handler, &arg);
 
       tcb = nxsched_get_tcb(pid);
       if (!tcb || tcb->task_state != TSTATE_TASK_INVALID ||

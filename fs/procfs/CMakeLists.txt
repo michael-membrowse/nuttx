@@ -26,7 +26,6 @@ if(NOT CONFIG_DISABLE_MOUNTPOINT)
         fs_procfs.c
         fs_procfscpuinfo.c
         fs_procfscpuload.c
-        fs_procfscritmon.c
         fs_procfsfdt.c
         fs_procfsiobinfo.c
         fs_procfsmeminfo.c
@@ -36,12 +35,20 @@ if(NOT CONFIG_DISABLE_MOUNTPOINT)
         fs_procfsutil.c
         fs_procfsversion.c)
 
+    if(CONFIG_SCHED_CRITMONITOR_PROCFS)
+      list(APPEND SRCS fs_procfscritmon.c)
+    endif()
+
     if(CONFIG_FS_PROCFS_INCLUDE_PRESSURE)
       list(APPEND SRCS fs_procfspressure.c)
     endif()
 
     if(CONFIG_FS_PROCFS_PROFILER)
       list(APPEND SRCS fs_procfsprofile.c)
+    endif()
+
+    if(CONFIG_LIBC_BACKTRACE_DEPTH GREATER 0)
+      list(APPEND SRCS fs_procfsbacktrace.c)
     endif()
 
     target_sources(fs PRIVATE ${SRCS})

@@ -126,7 +126,7 @@ extern "C"
  ****************************************************************************/
 
 #ifdef CONFIG_ARCH_HAVE_MULTICPU
-static inline_function int up_cpu_index(void)
+static inline_function noinstrument_function int up_cpu_index(void)
 {
   int cpu;
 
@@ -148,7 +148,7 @@ static inline_function bool up_interrupt_context(void)
 {
   bool flag;
   __asm__ volatile("movb %%gs:(%c1), %0"
-                   : "=qr" (flag)
+                   : "=r" (flag)
                    : "i" (offsetof(struct intel64_cpu_s,
                                    interrupt_context)));
   return flag;

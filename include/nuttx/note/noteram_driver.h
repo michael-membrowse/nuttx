@@ -37,44 +37,6 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* IOCTL Commands ***********************************************************/
-
-/* NOTERAM_CLEAR
- *              - Clear all contents of the circular buffer
- *                Argument: Ignored
- * NOTERAM_GETMODE
- *              - Get overwrite mode
- *                Argument: A writable pointer to unsigned int
- * NOTERAM_SETMODE
- *              - Set overwrite mode
- *                Argument: A read-only pointer to unsigned int
- * NOTERAM_GETREADMODE
- *              - Get read mode
- *                Argument: A writable pointer to unsigned int
- * NOTERAM_SETREADMODE
- *              - Set read mode
- *                Argument: A read-only pointer to unsigned int
- */
-
-#ifdef CONFIG_DRIVERS_NOTERAM
-#define NOTERAM_CLEAR           _NOTERAMIOC(0x01)
-#define NOTERAM_GETMODE         _NOTERAMIOC(0x02)
-#define NOTERAM_SETMODE         _NOTERAMIOC(0x03)
-#define NOTERAM_GETREADMODE     _NOTERAMIOC(0x04)
-#define NOTERAM_SETREADMODE     _NOTERAMIOC(0x05)
-#endif
-
-/* Overwrite mode definitions */
-
-#ifdef CONFIG_DRIVERS_NOTERAM
-#define NOTERAM_MODE_OVERWRITE_DISABLE      0
-#define NOTERAM_MODE_OVERWRITE_ENABLE       1
-#define NOTERAM_MODE_OVERWRITE_OVERFLOW     2
-
-#define NOTERAM_MODE_READ_ASCII             0
-#define NOTERAM_MODE_READ_BINARY            1
-#endif
-
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -82,40 +44,19 @@
 struct noteram_driver_s;
 
 /****************************************************************************
- * Public Data
- ****************************************************************************/
-
-extern struct noteram_driver_s g_noteram_driver;
-
-/****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/
 
-#if defined(__KERNEL__) || defined(CONFIG_BUILD_FLAT)
-
-/****************************************************************************
- * Name: noteram_register
- *
- * Description:
- *   Register RAM note driver at /dev/note/ram that can be used by an
- *   application to read note data from the circular note buffer.
- *
- * Input Parameters:
- *   None.
- *
- * Returned Value:
- *   Zero on succress. A negated errno value is returned on a failure.
- *
- ****************************************************************************/
-
 #ifdef CONFIG_DRIVERS_NOTERAM
-int noteram_register(void);
 
 FAR struct note_driver_s *
 noteram_initialize(FAR const char *devpath, size_t bufsize,
-                   bool overwrite, bool crashdump);
-#endif
+                   bool overwrite, bool crashdump, bool regnote);
 
-#endif /* defined(__KERNEL__) || defined(CONFIG_BUILD_FLAT) */
+FAR struct note_driver_s *
+noteram_initialize_with_buffer(FAR const char *devpath,
+                               FAR void *buffer, size_t bufsize,
+                               bool overwrite, bool crashdump, bool regnote);
+#endif
 
 #endif /* __INCLUDE_NUTTX_NOTE_NOTERAM_DRIVER_H */

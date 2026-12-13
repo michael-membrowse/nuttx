@@ -16,7 +16,10 @@ whenever the signal is received.
 until the receiver unblocks it.  A signal sent to the whole task group
 (``kill()``) and a signal sent to one thread (``pthread_kill()``,
 ``tgkill()``) are pending apart: each target has at most one pending
-instance of a signal that is not a real-time signal.  The signals that
+instance of a signal that is not a real-time signal.  Queued pending
+signals and signal actions are delivered in ascending signal number
+order (lowest signal number first), preserving FIFO order among
+instances of the same signal number.  The signals that
 are pending for a thread are discarded when the thread exits.
 
 By default, there are no predefined actions for any signal. The default
@@ -82,6 +85,15 @@ parent gets ``CLD_CONTINUED``, and ``WCONTINUED`` reports it.  If the
 ``SIGCHLD`` action of the parent has ``SA_NOCLDSTOP``, the parent gets no
 ``SIGCHLD`` for the two events, but ``waitpid()`` and ``waitid()`` still
 report them.  ``SIGKILL`` also ends a stopped process.
+
+With ``CONFIG_SCHED_PROCESS_GROUPS``, ``SIGTSTP``, ``SIGTTIN`` and
+``SIGTTOU`` do not stop a process whose process group is orphaned, as
+POSIX says: no process of its session could continue it.  The default
+action then discards the signal.  ``SIGSTOP`` still stops the process.
+A process group is orphaned when the parent of each of its processes is
+in the group or in another session.  The commands that NSH starts stay
+in the process group of NSH, which has no parent, so ``SIGTSTP`` does
+not stop them.
 
 Ignored By Default
 ------------------

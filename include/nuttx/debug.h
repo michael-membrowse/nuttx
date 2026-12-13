@@ -1072,22 +1072,22 @@
 #  define rptuninfo    _none
 #endif
 
-#ifdef CONFIG_DEBUG_CORESIGHT_ERROR
-#  define cserr       _err
+#ifdef CONFIG_DEBUG_HWTRACING_ERROR
+#  define hterr       _err
 #else
-#  define cserr      _none
+#  define hterr      _none
 #endif
 
-#ifdef CONFIG_DEBUG_CORESIGHT_WARN
-#  define cswarn     _warn
+#ifdef CONFIG_DEBUG_HWTRACING_WARN
+#  define htwarn     _warn
 #else
-#  define cswarn     _none
+#  define htwarn     _none
 #endif
 
-#ifdef CONFIG_DEBUG_CORESIGHT_INFO
-#  define csinfo     _info
+#ifdef CONFIG_DEBUG_HWTRACING_INFO
+#  define htinfo     _info
 #else
-#  define csinfo     _none
+#  define htinfo     _none
 #endif
 
 #ifdef CONFIG_DEBUG_PTP_ERROR
@@ -1106,6 +1106,36 @@
 #  define ptpinfo    _info
 #else
 #  define ptpinfo    _none
+#endif
+
+#ifdef CONFIG_DEBUG_IOB_ERROR
+#  ifdef CONFIG_SYSLOG_NETDEV
+#    define ioberr   lowsyslog
+#  else
+#    define ioberr   _err
+#  endif
+#else
+#    define ioberr   _none
+#endif
+
+#ifdef CONFIG_DEBUG_IOB_WARN
+#  ifdef CONFIG_SYSLOG_NETDEV
+#    define iobwarn  lowsyslog
+#  else
+#    define iobwarn  _warn
+#  endif
+#else
+#    define iobwarn  _none
+#endif
+
+#ifdef CONFIG_DEBUG_IOB_INFO
+#  ifdef CONFIG_SYSLOG_NETDEV
+#    define iobinfo  lowsyslog
+#  else
+#    define iobinfo  _info
+#  endif
+#else
+#    define iobinfo  _none
 #endif
 
 /* Buffer dumping macros do not depend on varargs */

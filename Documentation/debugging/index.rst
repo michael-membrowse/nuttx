@@ -12,8 +12,10 @@ This page contains a collection of guides on how to debug problems with NuttX.
   tasktrace.rst
   kasan.rst
   gprof.rst
+  perf.rst
   coredump.rst
   coresight.rst
+  hwtracing.rst
   stackcheck.rst
   stackrecord.rst
   stackusage.rst

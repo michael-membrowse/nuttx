@@ -535,7 +535,7 @@ static inline_function int devif_poll_icmp(FAR struct net_driver_s *dev,
  *
  ****************************************************************************/
 
-#if defined(CONFIG_NET_ICMPv6_SOCKET) || defined(CONFIG_NET_ICMPv6_NEIGHBOR)
+#if defined(CONFIG_NET_ICMPv6_SOCKET) || defined(CONFIG_NET_NEIGHBOR_SEND)
 static inline_function int devif_poll_icmpv6(FAR struct net_driver_s *dev,
                                              devif_poll_callback_t callback)
 {
@@ -556,7 +556,7 @@ static inline_function int devif_poll_icmpv6(FAR struct net_driver_s *dev,
         {
           /* Perform the ICMPV6 poll
            * Note: conn equal NULL in the first iteration means poll dev's
-           * callback list since icmpv6_autoconfig and icmpv6_neighbor still
+           * callback list since icmpv6_autoconfig and neighbor_send still
            * append it's callback into this list.
            */
 
@@ -575,7 +575,7 @@ static inline_function int devif_poll_icmpv6(FAR struct net_driver_s *dev,
 
   return bstop;
 }
-#endif /* CONFIG_NET_ICMPv6_SOCKET || CONFIG_NET_ICMPv6_NEIGHBOR*/
+#endif /* CONFIG_NET_ICMPv6_SOCKET || CONFIG_NET_NEIGHBOR_SEND*/
 
 /****************************************************************************
  * Name: devif_poll_forward
@@ -602,7 +602,7 @@ static inline_function int devif_poll_forward(FAR struct net_driver_s *dev,
 
   return devif_poll_out(dev, callback);
 }
-#endif /* CONFIG_NET_ICMPv6_SOCKET || CONFIG_NET_ICMPv6_NEIGHBOR*/
+#endif /* CONFIG_NET_ICMPv6_SOCKET || CONFIG_NET_NEIGHBOR_SEND*/
 
 /****************************************************************************
  * Name: devif_poll_igmp
@@ -786,7 +786,8 @@ devif_poll_tcp_connections(FAR struct net_driver_s *dev,
  *
  ****************************************************************************/
 
-#if defined(CONFIG_NET_ARP_SEND_QUEUE) || defined(CONFIG_NET_IPFRAG)
+#if defined(CONFIG_NET_ARP_SEND_QUEUE) || defined(CONFIG_NET_IPFRAG) || \
+    defined(CONFIG_NET_NEIGHBOR_SEND_QUEUE)
 static int devif_poll_queue(FAR struct iob_queue_s *iobq,
                             FAR struct net_driver_s *dev,
                             devif_poll_callback_t callback)
@@ -812,6 +813,25 @@ static int devif_poll_queue(FAR struct iob_queue_s *iobq,
       /* Replace original iob */
 
       netdev_iob_replace(dev, iob);
+
+      /* Detect IP version and set d_flags for L2 header building. */
+
+#ifdef CONFIG_NET_IPv4
+#  ifdef CONFIG_NET_IPv6
+      if ((IPv4BUF->vhl & IP_VERSION_MASK) == IPv4_VERSION)
+#  endif
+        {
+          IFF_SET_IPv4(dev->d_flags);
+        }
+#endif
+#ifdef CONFIG_NET_IPv6
+#  ifdef CONFIG_NET_IPv4
+      else
+#  endif
+        {
+          IFF_SET_IPv6(dev->d_flags);
+        }
+#endif
 
       /* build L2 headers */
 
@@ -900,6 +920,33 @@ static inline_function int devif_poll_arp(FAR struct net_driver_s *dev,
     }
 
   return bstop;
+}
+#endif
+
+/****************************************************************************
+ * Name: devif_poll_neighbor
+ *
+ * Description:
+ *   Poll all queue iobs with neighbor discovery finished to send.
+ *
+ * Input Parameters:
+ *   dev - NIC Device instance.
+ *   callback - the actual sending API provided by each NIC driver.
+ *
+ * Returned Value:
+ *   Zero indicated the polling will continue, else stop the polling.
+ *
+ * Assumptions:
+ *   This function is called from the MAC device driver with the network
+ *   locked.
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_NET_NEIGHBOR_SEND_QUEUE
+static inline_function int devif_poll_neighbor(FAR struct net_driver_s *dev,
+                                              devif_poll_callback_t callback)
+{
+  return devif_poll_queue(&dev->d_neighout, dev, callback);
 }
 #endif
 
@@ -1050,7 +1097,7 @@ static int devif_poll_connections(FAR struct net_driver_s *dev,
             bstop = devif_poll_icmp(dev, callback);
             break;
 #endif
-#if defined(CONFIG_NET_ICMPv6_SOCKET) || defined(CONFIG_NET_ICMPv6_NEIGHBOR)
+#if defined(CONFIG_NET_ICMPv6_SOCKET) || defined(CONFIG_NET_NEIGHBOR_SEND)
           case ICMPv6_POLL:
 
             /* Traverse all of the tasks waiting to send an ICMPv6 ECHO
@@ -1058,6 +1105,16 @@ static int devif_poll_connections(FAR struct net_driver_s *dev,
              */
 
             bstop = devif_poll_icmpv6(dev, callback);
+#  ifdef CONFIG_NET_NEIGHBOR_SEND_QUEUE
+            if (!bstop)
+              {
+                /* Poll the neighbor queue for packets waiting to be sent
+                 * after neighbor discovery completes.
+                 */
+
+                bstop = devif_poll_neighbor(dev, callback);
+              }
+#  endif
             break;
 #endif
 #ifdef CONFIG_NET_FORWARD
@@ -1219,8 +1276,7 @@ int devif_poll(FAR struct net_driver_s *dev, devif_poll_callback_t callback)
   if (dev->d_buf == NULL)
     {
       bstop = devif_iob_poll(dev, callback);
-      netdev_unlock(dev);
-      return bstop;
+      goto out;
     }
 
   buf = dev->d_buf;
@@ -1275,6 +1331,9 @@ int devif_poll(FAR struct net_driver_s *dev, devif_poll_callback_t callback)
   /* Restore the flat buffer */
 
   dev->d_buf = buf;
+
+out:
+  IFF_SET_IPNO(dev->d_flags);
   netdev_unlock(dev);
 
   return bstop;
@@ -1305,21 +1364,18 @@ void devif_out(FAR struct net_driver_s *dev)
       case NET_LL_ETHERNET:
       case NET_LL_IEEE80211:
 #  ifdef CONFIG_NET_IPv4
-#    ifdef CONFIG_NET_IPv6
         if (IFF_IS_IPv4(dev->d_flags))
-#    endif /* CONFIG_NET_IPv6 */
           {
             arp_out(dev);
           }
-#  endif /* CONFIG_NET_IPv4 */
+#  endif
+
 #  ifdef CONFIG_NET_IPv6
-#    ifdef CONFIG_NET_IPv4
-        else
-#    endif /* CONFIG_NET_IPv4 */
+        if (IFF_IS_IPv6(dev->d_flags))
           {
             neighbor_out(dev);
           }
-#  endif /* CONFIG_NET_IPv6 */
+#  endif
 
         break;
 #endif /* CONFIG_NET_ETHERNET */
@@ -1347,6 +1403,7 @@ int devif_poll_out(FAR struct net_driver_s *dev,
 
   if (dev->d_len == 0)
     {
+      IFF_SET_IPNO(dev->d_flags);
       return 0;
     }
 

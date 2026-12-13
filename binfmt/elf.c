@@ -110,7 +110,6 @@ static int elf_loadbinary(FAR struct binary_s *binp,
   libelf_dumploadinfo(&loadinfo);
   if (ret != 0)
     {
-      berr("Failed to initialize to load ELF program binary: %d\n", ret);
       goto errout_with_init;
     }
 
@@ -299,6 +298,14 @@ static int elf_loadbinary(FAR struct binary_s *binp,
       dspaces->crefs = 1;
       binp->picbase = (FAR void *)dspaces;
     }
+#endif
+
+#ifdef HAVE_LIBC_ELF_NAMES
+  /* Save the filename in the module for debugging tools */
+
+  strlcpy(binp->mod.modname, strrchr(filename, '/') == NULL ?
+          filename : strrchr(filename, '/') + 1,
+          sizeof(binp->mod.modname));
 #endif
 
 #ifdef HAVE_LIBC_ELF_PIN

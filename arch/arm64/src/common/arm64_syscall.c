@@ -32,6 +32,8 @@
 #include <string.h>
 #include <assert.h>
 #include <errno.h>
+#include <signal.h>
+#include <unistd.h>
 #include <nuttx/debug.h>
 #include <syscall.h>
 
@@ -159,6 +161,19 @@ uintptr_t dispatch_syscall(unsigned int nbr, uintptr_t parm1,
 
   rtcb->flags &= ~TCB_FLAG_SYSCALL;
 
+#ifdef CONFIG_BUILD_KERNEL
+  /* memcpy() or memset() faulted on a bad user address during the system
+   * call (see arm64_fatal_handler()).  The system call has finished and
+   * released what it held: now end the caller.
+   */
+
+  if ((rtcb->flags & TCB_FLAG_USER_FAULT) != 0)
+    {
+      atomic_or(&rtcb->shared_flags, TCB_FLAG_FORCED_CANCEL);
+      _exit(SIGSEGV);
+    }
+#endif
+
   /* Unmask any pending signals now */
 
   nxsig_unmask_pendingsignal();
@@ -187,7 +202,7 @@ uint64_t *arm64_syscall(uint64_t *regs)
 
   /* Set irq flag */
 
-  write_sysreg((uintptr_t)tcb | 1, tpidr_el1);
+  g_interrupt_context = true;
 
   /* Nested interrupts are not supported */
 
@@ -341,7 +356,7 @@ uint64_t *arm64_syscall(uint64_t *regs)
 
           regs[REG_ELR]        = rtcb->xcp.sigreturn;
           spsr                 = regs[REG_SPSR] & ~SPSR_MODE_MASK;
-          regs[REG_SPSR]       = spsr | SPSR_MODE_EL1H;
+          regs[REG_SPSR]       = spsr | SPSR_MODE_ELX;
           rtcb->xcp.sigreturn  = 0;
 
 #ifdef CONFIG_ARCH_KERNEL_STACK
@@ -359,7 +374,7 @@ uint64_t *arm64_syscall(uint64_t *regs)
 
           /* Clear irq flag */
 
-          write_sysreg((uintptr_t)tcb & ~1ul, tpidr_el1);
+          g_interrupt_context = false;
           return 0;
         }
         break;
@@ -375,6 +390,11 @@ uint64_t *arm64_syscall(uint64_t *regs)
 
   /* Clear irq flag */
 
-  write_sysreg((uintptr_t)tcb & ~1ul, tpidr_el1);
+  g_interrupt_context = false;
+
+  /* Update the TLS pointer */
+
+  write_sysreg(tcb->stack_alloc_ptr, tpidr_el0);
+
   return regs;
 }

@@ -59,12 +59,14 @@ static int shmfs_truncate(FAR struct file *filep, off_t length);
 static int shmfs_unlink(FAR struct inode *inode);
 #endif
 
+#ifdef CONFIG_FS_FILEMAP
 static int shmfs_mmap(FAR struct file *filep,
                       FAR struct mm_map_entry_s *entry);
 static int shmfs_munmap(FAR struct task_group_s *group,
                         FAR struct mm_map_entry_s *entry,
                         FAR void *start,
                         size_t length);
+#endif
 
 /****************************************************************************
  * Public Data
@@ -78,11 +80,13 @@ const struct file_operations g_shmfs_operations =
   shmfs_write,      /* write */
   NULL,             /* seek */
   NULL,             /* ioctl */
-  shmfs_mmap,       /* mmap */
   shmfs_truncate,   /* truncate */
   NULL,             /* poll */
   NULL,             /* readv */
   NULL,             /* writev */
+#ifdef CONFIG_FS_FILEMAP
+  shmfs_mmap,       /* mmap */
+#endif
 #ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
   shmfs_unlink      /* unlink */
 #endif
@@ -398,11 +402,12 @@ out:
 #ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
 static int shmfs_unlink(FAR struct inode *inode)
 {
-  /* i_crefs >= 2 at this point: caller holds find ref + tree ref,
-   * both released after we return.  <= 2 means no open fd/mmap.
+  /* The caller holds one reference, and the name one more while it is in
+   * the tree.  Both are released after we return.  No more references
+   * means no open fd/mmap.
    */
 
-  if (atomic_read(&inode->i_crefs) <= 2)
+  if (atomic_read(&inode->i_crefs) <= (inode->i_parent != NULL ? 2 : 1))
     {
       shmfs_free_object(inode->i_private);
       inode->i_private = NULL;
@@ -412,6 +417,7 @@ static int shmfs_unlink(FAR struct inode *inode)
 }
 #endif
 
+#ifdef CONFIG_FS_FILEMAP
 /****************************************************************************
  * Name: shmfs_map_object
  ****************************************************************************/
@@ -743,6 +749,7 @@ static int shmfs_munmap(FAR struct task_group_s *group,
 
   return ret;
 }
+#endif /* CONFIG_FS_FILEMAP */
 
 /****************************************************************************
  * Public Functions

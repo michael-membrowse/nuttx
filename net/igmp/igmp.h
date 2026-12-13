@@ -67,7 +67,6 @@
 #include <nuttx/semaphore.h>
 #include <nuttx/wqueue.h>
 #include <nuttx/net/ip.h>
-#include <nuttx/wdog.h>
 
 #ifdef CONFIG_NET_IGMP
 
@@ -114,7 +113,6 @@ struct igmp_group_s
   struct igmp_group_s *next;    /* Implements a singly-linked list */
   struct work_s        work;    /* For deferred timeout operations */
   in_addr_t            grpaddr; /* Group IPv4 address */
-  struct wdog_s        wdog;    /* WDOG used to detect timeouts */
   sem_t                sem;     /* Used to wait for message transmission */
   uint8_t              ifindex; /* Interface index */
   uint8_t              flags;   /* See IGMP_ flags definitions */
@@ -158,6 +156,29 @@ void igmp_initialize(void);
  ****************************************************************************/
 
 void igmp_devinit(FAR struct net_driver_s *dev);
+
+/****************************************************************************
+ * Name:  igmp_devup
+ *
+ * Description:
+ *   Called when the device is brought up: set the MAC filters of all
+ *   groups and send a Membership Report for each group that this host
+ *   joined.
+ *
+ ****************************************************************************/
+
+void igmp_devup(FAR struct net_driver_s *dev);
+
+/****************************************************************************
+ * Name:  igmp_devdown
+ *
+ * Description:
+ *   Called when the device is taken down: stop the group timers and remove
+ *   the MAC filters.  The groups are kept for the next igmp_devup().
+ *
+ ****************************************************************************/
+
+void igmp_devdown(FAR struct net_driver_s *dev);
 
 /****************************************************************************
  * Name:  igmp_input
@@ -215,6 +236,16 @@ void igmp_grpfree(FAR struct net_driver_s *dev,
                   FAR struct igmp_group_s *group);
 
 /****************************************************************************
+ * Name:  igmp_grpfree_all
+ *
+ * Description:
+ *   Release all groups in the group list.
+ *
+ ****************************************************************************/
+
+void igmp_grpfree_all(FAR struct net_driver_s *dev);
+
+/****************************************************************************
  * Name: igmp_schedmsg
  *
  * Description:
@@ -233,7 +264,8 @@ int igmp_schedmsg(FAR struct igmp_group_s *group, uint8_t msgid);
  *
  ****************************************************************************/
 
-int igmp_waitmsg(FAR struct igmp_group_s *group, uint8_t msgid);
+int igmp_waitmsg(struct net_driver_s *dev, FAR struct igmp_group_s *group,
+                 uint8_t msgid);
 
 /****************************************************************************
  * Name:  igmp_poll

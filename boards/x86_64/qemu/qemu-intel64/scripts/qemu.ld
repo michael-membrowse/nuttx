@@ -20,6 +20,8 @@
  *
  ****************************************************************************/
 
+#include <nuttx/config.h>
+
 OUTPUT_ARCH(i386:x86-64)
 ENTRY(__pmode_entry)
 SECTIONS
@@ -33,7 +35,7 @@ SECTIONS
         *(.realmode)
     }
 
-    . = 0x1M;
+    . = 0x100000;
     _kernel_physical_start = .;
 
     .multiboot1 : {
@@ -89,6 +91,19 @@ SECTIONS
         _einit = ABSOLUTE(.);
     }
 
+#ifdef CONFIG_MM_KASAN_GLOBAL
+    .kasan.unused : {
+        *(.data..LASANLOC*)
+    }
+    .kasan.global : {
+        KEEP (*(.data..LASAN0))
+        KEEP (*(.data.rel.local..LASAN0))
+    }
+    .kasan.shadows : {
+        *(.kasan.shadows)
+    }
+#endif
+
     .rodata ALIGN(0x1000) :
     {
         _srodata = ABSOLUTE(.);
@@ -101,11 +116,16 @@ SECTIONS
         *(.got)
         *(.gcc_except_table)
         *(.gnu.linkonce.r.*)
-        *(.eh_frame)
         *(.note.gnu.*)
         _erodata = ABSOLUTE(.);
     }
 
+    .eh_frame ALIGN(0x1000) :
+    {
+        KEEP(*(.eh_frame))
+    }
+
+    . = ALIGN(8);
     .tdata_tbss ALIGN(0x1000) :
     {
         _stdata = ABSOLUTE(.);

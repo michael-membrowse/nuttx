@@ -211,6 +211,11 @@ int exec_module(FAR struct binary_s *binp,
   posix_spawnattr_t kattr;
 #endif
   FAR void *stackaddr = NULL;
+#ifdef CONFIG_MM_TASK_HEAP
+  size_t heapsize = binp->heapsize;
+#else
+  size_t heapsize = 0;
+#endif
 #if defined(CONFIG_BINFMT_LOADABLE) && defined(CONFIG_BUILD_FLAT)
   FAR struct list_node *node;
 #endif
@@ -313,17 +318,34 @@ int exec_module(FAR struct binary_s *binp,
   stackaddr = binp->stackaddr;
 #endif
 
+#ifdef CONFIG_ARCH_ADDRENV
+  /* Attach the address environment to the new task */
+
+  ret = addrenv_attach(tcb, binp->addrenv);
+  if (ret < 0)
+    {
+      berr("ERROR: addrenv_attach() failed: %d\n", ret);
+      goto errout_with_addrenv;
+    }
+
+  /* The task has the address environment now: the caller does not drop it */
+
+  binp->addrenv = NULL;
+#endif
+
   if (argv && argv[0])
     {
-      ret = nxtask_init(tcb, argv[0], binp->priority, stackaddr,
-                        binp->stacksize, binp->entrypt, &argv[1],
-                        envp, actions);
+      ret = nxtask_init_with_heapsize(tcb, argv[0], binp->priority,
+                                      stackaddr, binp->stacksize,
+                                      binp->entrypt, &argv[1], envp,
+                                      actions, heapsize);
     }
   else
     {
-      ret = nxtask_init(tcb, filename, binp->priority, stackaddr,
-                        binp->stacksize, binp->entrypt, argv,
-                        envp, actions);
+      ret = nxtask_init_with_heapsize(tcb, filename, binp->priority,
+                                      stackaddr, binp->stacksize,
+                                      binp->entrypt, argv, envp, actions,
+                                      heapsize);
     }
 
   if (ret < 0)
@@ -358,21 +380,6 @@ int exec_module(FAR struct binary_s *binp,
   up_initial_state(tcb);
 #endif
 
-#ifdef CONFIG_ARCH_ADDRENV
-  /* Attach the address environment to the new task */
-
-  ret = addrenv_attach(tcb, binp->addrenv);
-  if (ret < 0)
-    {
-      berr("ERROR: addrenv_attach() failed: %d\n", ret);
-      goto errout_with_tcbinit;
-    }
-
-  /* The task has the address environment now: the caller does not drop it */
-
-  binp->addrenv = NULL;
-#endif
-
 #ifdef CONFIG_SCHED_USER_IDENTITY
   /* Apply set-user-ID / set-group-ID credentials for the new image. */
 
@@ -395,7 +402,12 @@ int exec_module(FAR struct binary_s *binp,
       group->tg_flags |= GROUP_FLAG_SECURE_EXEC;
       group->tg_flags &= ~(GROUP_FLAG_FD_BACKTRACE | GROUP_FLAG_DUMPABLE);
 #ifndef CONFIG_DISABLE_ENVIRON
-      env_sanitize_secure(group->tg_info);
+      ret = env_sanitize_secure(group->tg_info);
+      if (ret < 0)
+        {
+          berr("ERROR: env_sanitize_secure() failed: %d\n", ret);
+          goto errout_with_tcbinit;
+        }
 #endif
     }
 #endif

@@ -45,7 +45,7 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define IRQ_STACK_ALLOC (IRQ_STACK_SIZE * CONFIG_SMP_NCPUS)
+#define IRQ_STACK_ALLOC (IRQ_STACK_SIZE * CPU_SETSIZE)
 
 /****************************************************************************
  * Public Data
@@ -56,7 +56,7 @@ static spinlock_t        g_ap_boot;
 
 /* CPU private data */
 
-struct intel64_cpu_s g_cpu_priv[CONFIG_SMP_NCPUS];
+DEFINE_PER_CPU_BSS_SMP(struct intel64_cpu_s, g_cpu_priv);
 
 /* Allocate stack for interrupts and isr */
 
@@ -162,13 +162,19 @@ void x86_64_cpu_tss_init(int cpu)
   memcpy((void *)&g_gdt64[X86_GDT_ISTH_SEL_NUM + 2 * cpu],
          &tss_h, sizeof(g_gdt64[0]));
 
-  /* Stack for IRQ0-IRQ15 */
+  /* Hardware IRQs (X86_GDT_IST_IRQ) run on the stack that
+   * up_get_intstackbase() reports, so assert, coredump and backtrace see
+   * the stack an interrupt handler actually uses.
+   */
 
-  ist64->IST1 = (uintptr_t)(g_isrstackalloc + ((cpu + 1) * IRQ_STACK_SIZE));
+  ist64->IST1 = (uintptr_t)(g_intstackalloc + ((cpu + 1) * IRQ_STACK_SIZE));
 
-  /* Stack for the rest IRQ */
+  /* CPU exceptions (X86_GDT_IST_ISR) need a stack of their own: an IST
+   * entry always reloads the same stack top, so a fault raised by IRQ code
+   * on a shared stack would overwrite the live IRQ frames.
+   */
 
-  ist64->IST2 = (uintptr_t)(g_intstackalloc + ((cpu + 1) * IRQ_STACK_SIZE));
+  ist64->IST2 = (uintptr_t)(g_isrstackalloc + ((cpu + 1) * IRQ_STACK_SIZE));
 
   /* Now load TSS */
 
@@ -236,26 +242,30 @@ void x86_64_cpu_init(void)
 
   /* Map logical CPU to Local APIC IDs */
 
-  for (i = 0; i < CONFIG_SMP_NCPUS; i++)
+  for (i = 0; i < CPU_SETSIZE; i++)
     {
       ret = acpi_lapic_get(i, &lapic);
       if (ret == OK)
         {
-          g_cpu_priv[i].loapic_id = lapic->apic_id;
-          g_cpu_priv[i].id        = i;
-          g_cpu_priv[i].ready     = false;
+          struct intel64_cpu_s *priv = &per_cpu_var_smp(g_cpu_priv, i);
+
+          priv->loapic_id = lapic->apic_id;
+          priv->id        = i;
+          priv->ready     = false;
 #ifdef CONFIG_ARCH_HAVE_SYSCALL
-          g_cpu_priv[i].ustack    = NULL;
-          g_cpu_priv[i].uvbase    = (uint64_t *)CONFIG_ARCH_TEXT_VBASE;
+          priv->ustack    = NULL;
+#  ifdef CONFIG_BUILD_KERNEL
+          priv->uvbase    = (uint64_t *)CONFIG_ARCH_TEXT_VBASE;
+#  endif
 #endif
 #ifdef CONFIG_ARCH_KERNEL_STACK
-          g_cpu_priv[i].ktopstk   = NULL;
+          priv->ktopstk   = NULL;
 #endif
 
           /* Store private CPU in TSS */
 
           tss = x86_64_cpu_tss_get(i);
-          tss->cpu = &g_cpu_priv[i];
+          tss->cpu = priv;
         }
       else
         {
@@ -271,7 +281,7 @@ void x86_64_cpu_init(void)
 
   /* Set BSP ready flag */
 
-  g_cpu_priv[0].ready = true;
+  per_cpu_var_smp(g_cpu_priv, 0).ready = true;
 }
 
 /****************************************************************************
@@ -286,9 +296,9 @@ uint8_t x86_64_loapic_to_cpu(uint8_t loapic)
 {
   int i;
 
-  for (i = 0; i < CONFIG_SMP_NCPUS; i++)
+  for (i = 0; i < CPU_SETSIZE; i++)
     {
-      if (g_cpu_priv[i].loapic_id == loapic)
+      if (per_cpu_var_smp(g_cpu_priv, i).loapic_id == loapic)
         {
           return i;
         }
@@ -309,7 +319,7 @@ uint8_t x86_64_loapic_to_cpu(uint8_t loapic)
 
 uint8_t x86_64_cpu_to_loapic(uint8_t cpu)
 {
-  return g_cpu_priv[cpu].loapic_id;
+  return per_cpu_var_smp(g_cpu_priv, cpu).loapic_id;
 }
 
 /****************************************************************************
@@ -326,9 +336,9 @@ void x86_64_cpu_ready_set(uint8_t cpu)
 
   flags = spin_lock_irqsave(&g_ap_boot);
 
-  if (!g_cpu_priv[cpu].ready)
+  if (!per_cpu_var_smp(g_cpu_priv, cpu).ready)
     {
-      g_cpu_priv[cpu].ready = true;
+      per_cpu_var_smp(g_cpu_priv, cpu).ready = true;
       g_cpu_count++;
     }
 
@@ -345,7 +355,7 @@ void x86_64_cpu_ready_set(uint8_t cpu)
 
 bool x86_64_cpu_ready_get(uint8_t cpu)
 {
-  struct intel64_cpu_s *priv  = &g_cpu_priv[cpu];
+  struct intel64_cpu_s *priv = &per_cpu_var_smp(g_cpu_priv, cpu);
   irqstate_t flags;
   bool ready;
 
@@ -364,10 +374,49 @@ bool x86_64_cpu_ready_get(uint8_t cpu)
  *
  ****************************************************************************/
 
+noinstrument_function
 uint8_t x86_64_cpu_count_get(void)
 {
   return g_cpu_count;
 }
+
+#ifdef CONFIG_BUILD_KERNEL
+/****************************************************************************
+ * Name: x86_64_cpu_smep_init
+ *
+ * Description:
+ *   Set CR4.SMEP on this CPU when the CPU has it (CPUID leaf 7, EBX bit 7).
+ *   Then an instruction fetch of ring 0 from a user page (X86_PAGE_USER at
+ *   each level) is a page fault: the kernel cannot run user code by
+ *   mistake.  Only the kernel build sets X86_PAGE_USER (MMU_USER_DEFAULT).
+ *   In the flat build all code runs in ring 0 on supervisor pages, and
+ *   SMEP has no effect.
+ *
+ ****************************************************************************/
+
+static void x86_64_cpu_smep_init(void)
+{
+  uint64_t cr4;
+  uint32_t eax;
+  uint32_t ebx;
+  uint32_t ecx;
+  uint32_t edx;
+
+  x86_64_cpuid(X86_64_CPUID_VENDOR, 0, &eax, &ebx, &ecx, &edx);
+  if (eax < X86_64_CPUID_EXTCAP)
+    {
+      return;
+    }
+
+  x86_64_cpuid(X86_64_CPUID_EXTCAP, 0, &eax, &ebx, &ecx, &edx);
+  if ((ebx & X86_64_CPUID_07_SMEP) != 0)
+    {
+      __asm__ volatile ("mov %%cr4, %0" : "=r" (cr4));
+      __asm__ volatile ("mov %0, %%cr4" : : "r" (cr4 | X86_CR4_SMEP)
+                        : "memory");
+    }
+}
+#endif
 
 /****************************************************************************
  * Name: x86_64_cpu_priv_set
@@ -377,11 +426,18 @@ uint8_t x86_64_cpu_count_get(void)
  *
  ****************************************************************************/
 
+noinstrument_function
 void x86_64_cpu_priv_set(uint8_t cpu)
 {
   /* Store private data pointer to GSBASE */
 
-  write_gsbase((uintptr_t)&g_cpu_priv[cpu]);
+  write_gsbase((uintptr_t)&per_cpu_var_smp(g_cpu_priv, cpu));
+
+#ifdef CONFIG_BUILD_KERNEL
+  /* Each CPU has its own CR4: no kernel fetch from user pages */
+
+  x86_64_cpu_smep_init();
+#endif
 
 #ifdef CONFIG_ARCH_HAVE_SYSCALL
   /* Configure SYSCALL instruction entry point */

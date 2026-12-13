@@ -51,12 +51,22 @@ if(CONFIG_ENABLE_ALL_SIGNALS)
   list(APPEND SRCS intel64_schedulesigaction.c intel64_sigdeliver.c)
 endif()
 
+if(CONFIG_ARCH_HAVE_HWP)
+  list(APPEND SRCS intel64_hwp.c)
+endif()
+
 if(CONFIG_BOARDCTL_POWEROFF)
   list(APPEND SRCS intel64_systempoweroff.c)
 endif()
 
 if(CONFIG_X86_64_UNWINDER_FRAME_POINTER)
   list(APPEND SRCS intel64_backtrace_fp.c)
+endif()
+
+if(CONFIG_X86_64_UNWINDER_LIBUNWIND)
+  list(APPEND SRCS intel64_backtrace_libunwind.c)
+  target_include_directories(
+    arch PRIVATE ${NUTTX_DIR}/libs/libbuiltin/libunwind/libunwind/include)
 endif()
 
 if(CONFIG_STACK_COLORATION)
@@ -72,7 +82,7 @@ if(CONFIG_MM_PGALLOC)
 endif()
 
 if(CONFIG_SMP)
-  list(APPEND SRCS intel64_cpuidlestack.c intel64_smpcall.c intel64_cpustart.c)
+  list(APPEND SRCS intel64_cpuidlestack.c intel64_cpucall.c intel64_cpustart.c)
 endif()
 
 if(CONFIG_MULTBOOT2_FB_TERM)

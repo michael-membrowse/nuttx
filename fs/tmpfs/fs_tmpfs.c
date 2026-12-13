@@ -175,8 +175,10 @@ static int  tmpfs_fstat(FAR const struct file *filep, FAR struct stat *buf);
 static int  tmpfs_fchstat(FAR const struct file *filep,
               FAR const struct stat *buf, int flags);
 static int  tmpfs_truncate(FAR struct file *filep, off_t length);
+#ifdef CONFIG_FS_FILEMAP
 static int  tmpfs_mmap(FAR struct file *filep,
                        FAR struct mm_map_entry_s *map);
+#endif
 
 static int  tmpfs_opendir(FAR struct inode *mountpt, FAR const char *relpath,
               FAR struct fs_dirent_s **dir);
@@ -240,11 +242,13 @@ const struct mountpt_operations g_tmpfs_operations =
   NULL,             /* write */
   tmpfs_seek,       /* seek */
   tmpfs_ioctl,      /* ioctl */
-  tmpfs_mmap,       /* mmap */
   tmpfs_truncate,   /* truncate */
   NULL,             /* poll */
   tmpfs_readv,      /* readv */
   tmpfs_writev,     /* writev */
+#ifdef CONFIG_FS_FILEMAP
+  tmpfs_mmap,       /* mmap */
+#endif
 
   tmpfs_sync,       /* sync */
   tmpfs_dup,        /* dup */
@@ -411,7 +415,7 @@ static int tmpfs_realloc_directory(FAR struct tmpfs_directory_s *tdo,
 
   /* Realloc the directory object */
 
-  newentry = fs_heap_realloc(tdo->tdo_entry, objsize);
+  newentry = fs_large_realloc(tdo->tdo_entry, objsize);
   if (newentry == NULL)
     {
       return -ENOMEM;
@@ -467,7 +471,7 @@ static int tmpfs_realloc_file(FAR struct tmpfs_file_s *tfo,
         {
           /* Free the file object */
 
-          fs_heap_free(tfo->tfo_data);
+          fs_large_free(tfo->tfo_data);
           tfo->tfo_data = NULL;
           tfo->tfo_alloc = 0;
           tfo->tfo_size = 0;
@@ -508,7 +512,7 @@ static int tmpfs_realloc_file(FAR struct tmpfs_file_s *tfo,
 
   /* Realloc the file object */
 
-  newdata = fs_heap_realloc(tfo->tfo_data, allocsize);
+  newdata = fs_large_realloc(tfo->tfo_data, allocsize);
   if (newdata == NULL)
     {
       return -ENOMEM;
@@ -617,7 +621,7 @@ static void tmpfs_release_lockedfile(FAR struct tmpfs_file_s *tfo)
     {
       tmpfs_unlock_file(tfo);
       nxrmutex_destroy(&tfo->tfo_lock);
-      fs_heap_free(tfo->tfo_data);
+      fs_large_free(tfo->tfo_data);
       fs_heap_free(tfo);
     }
 
@@ -861,7 +865,7 @@ static int tmpfs_replace_dirent(FAR struct tmpfs_s *fs,
 
       tmpfs_unlock_directory(olddir);
       nxrmutex_destroy(&olddir->tdo_lock);
-      fs_heap_free(olddir->tdo_entry);
+      fs_large_free(olddir->tdo_entry);
       fs_heap_free(olddir);
     }
   else
@@ -876,17 +880,19 @@ static int tmpfs_replace_dirent(FAR struct tmpfs_s *fs,
   return OK;
 }
 
-#ifdef CONFIG_FS_PERMISSION
-
 /****************************************************************************
  * Name: tmpfs_init_object
  ****************************************************************************/
 
 static void tmpfs_init_object(FAR struct tmpfs_object_s *to, mode_t mode)
 {
+#ifdef CONFIG_FS_PERMISSION
   FAR struct tcb_s *rtcb;
+#endif
 
   to->to_mode = mode & 07777;
+
+#ifdef CONFIG_FS_PERMISSION
   rtcb = nxsched_self();
   if ((rtcb->flags & TCB_FLAG_TTYPE_MASK) == TCB_FLAG_TTYPE_KERNEL ||
       rtcb->group == NULL)
@@ -899,7 +905,10 @@ static void tmpfs_init_object(FAR struct tmpfs_object_s *to, mode_t mode)
       to->to_uid = rtcb->group->tg_euid;
       to->to_gid = rtcb->group->tg_egid;
     }
+#endif
 }
+
+#ifdef CONFIG_FS_PERMISSION
 
 /****************************************************************************
  * Name: tmpfs_check_pathperm
@@ -1009,11 +1018,6 @@ static int tmpfs_chstat_object(FAR struct tmpfs_object_s *to,
         }
     }
 
-  if ((flags & CH_STAT_MODE) != 0)
-    {
-      to->to_mode = buf->st_mode & 07777;
-    }
-
   if ((flags & CH_STAT_UID) != 0)
     {
       to->to_uid = buf->st_uid;
@@ -1024,6 +1028,11 @@ static int tmpfs_chstat_object(FAR struct tmpfs_object_s *to,
       to->to_gid = buf->st_gid;
     }
 #endif
+
+  if ((flags & CH_STAT_MODE) != 0)
+    {
+      to->to_mode = buf->st_mode & 07777;
+    }
 
   if ((flags & CH_STAT_ATIME) != 0)
     {
@@ -1089,11 +1098,7 @@ tmpfs_alloc_file(FAR struct tmpfs_directory_s *parent, mode_t mode)
 
   tmpfs_init_times((FAR struct tmpfs_object_s *)tfo);
 
-#ifdef CONFIG_FS_PERMISSION
   tmpfs_init_object((FAR struct tmpfs_object_s *)tfo, mode);
-#else
-  UNUSED(mode);
-#endif
 
   nxrmutex_init(&tfo->tfo_lock);
   tmpfs_lock_file(tfo);
@@ -1194,11 +1199,7 @@ tmpfs_alloc_directory(FAR struct tmpfs_directory_s *parent, mode_t mode)
 
   tmpfs_init_times((FAR struct tmpfs_object_s *)tdo);
 
-#ifdef CONFIG_FS_PERMISSION
   tmpfs_init_object((FAR struct tmpfs_object_s *)tdo, mode);
-#else
-  UNUSED(mode);
-#endif
 
   nxrmutex_init(&tdo->tdo_lock);
 
@@ -1853,7 +1854,7 @@ static int tmpfs_free_callout(FAR struct tmpfs_directory_s *tdo,
     {
       tdo = (FAR struct tmpfs_directory_s *)to;
 
-      fs_heap_free(tdo->tdo_entry);
+      fs_large_free(tdo->tdo_entry);
     }
 
   /* Free the object now */
@@ -2412,6 +2413,7 @@ out:
   return position;
 }
 
+#ifdef CONFIG_FS_FILEMAP
 /****************************************************************************
  * Name: tmpfs_release_mapping
  *
@@ -2580,7 +2582,7 @@ static int tmpfs_mmap(FAR struct file *filep, FAR struct mm_map_entry_s *map)
           goto errout_with_lock;
         }
 
-      newdata = fs_heap_realloc(tfo->tfo_data, mapend);
+      newdata = fs_large_realloc(tfo->tfo_data, mapend);
       if (newdata == NULL)
         {
           ret = -ENOMEM;
@@ -2633,6 +2635,7 @@ errout_with_mmlock:
   mm_map_unlock();
   return ret;
 }
+#endif /* CONFIG_FS_FILEMAP */
 
 /****************************************************************************
  * Name: tmpfs_ioctl
@@ -3146,7 +3149,7 @@ static int tmpfs_unbind(FAR void *handle, FAR struct inode **blkdriver,
   /* Now we can destroy the root file system and the file system itself. */
 
   nxrmutex_destroy(&tdo->tdo_lock);
-  fs_heap_free(tdo->tdo_entry);
+  fs_large_free(tdo->tdo_entry);
   fs_heap_free(tdo);
 
   nxrmutex_destroy(&fs->tfs_lock);
@@ -3451,7 +3454,7 @@ static int tmpfs_rmdir(FAR struct inode *mountpt, FAR const char *relpath)
   /* Free the directory object */
 
   nxrmutex_destroy(&tdo->tdo_lock);
-  fs_heap_free(tdo->tdo_entry);
+  fs_large_free(tdo->tdo_entry);
   fs_heap_free(tdo);
 
   tmpfs_update_mtime((FAR struct tmpfs_object_s *)parent);
@@ -3792,7 +3795,7 @@ static int tmpfs_symlink(FAR struct inode *mountpt, FAR const char *target,
       return -ENAMETOOLONG;
     }
 
-  data = fs_heap_strdup(target);
+  data = fs_large_strdup(target);
   if (data == NULL)
     {
       return -ENOMEM;
@@ -3801,7 +3804,7 @@ static int tmpfs_symlink(FAR struct inode *mountpt, FAR const char *target,
   ret = tmpfs_lock_mount(mountpt, &fs);
   if (ret < 0)
     {
-      fs_heap_free(data);
+      fs_large_free(data);
       return ret;
     }
 
@@ -3816,7 +3819,7 @@ static int tmpfs_symlink(FAR struct inode *mountpt, FAR const char *target,
     }
   else
     {
-      fs_heap_free(data);
+      fs_large_free(data);
     }
 
   tmpfs_unlock_mount(fs);
@@ -3912,14 +3915,10 @@ static void tmpfs_stat_common(FAR struct tmpfs_object_s *to,
       FAR struct tmpfs_file_s *tfo =
         (FAR struct tmpfs_file_s *)to;
 
-#ifdef CONFIG_FS_PERMISSION
       buf->st_mode = (to->to_mode & 07777) | S_IFREG;
+#ifdef CONFIG_FS_PERMISSION
       buf->st_uid  = to->to_uid;
       buf->st_gid  = to->to_gid;
-#else
-      /* -rwxrwxrwx */
-
-      buf->st_mode = S_IRWXO | S_IRWXG | S_IRWXU | S_IFREG;
 #endif
 
 #ifdef CONFIG_FS_LINKS
@@ -3939,14 +3938,10 @@ static void tmpfs_stat_common(FAR struct tmpfs_object_s *to,
       FAR struct tmpfs_directory_s *tdo =
         (FAR struct tmpfs_directory_s *)to;
 
-#ifdef CONFIG_FS_PERMISSION
       buf->st_mode = (to->to_mode & 07777) | S_IFDIR;
+#ifdef CONFIG_FS_PERMISSION
       buf->st_uid  = to->to_uid;
       buf->st_gid  = to->to_gid;
-#else
-      /* drwxrwxrwx */
-
-      buf->st_mode = S_IRWXO | S_IRWXG | S_IRWXU | S_IFDIR;
 #endif
 
       /* Get the size of the object */

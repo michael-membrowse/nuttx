@@ -24,4 +24,12 @@ include $(TOPDIR)/Make.defs
 
 CSRCS = pp502x_boot.c
 
+ifeq ($(CONFIG_DEV_GPIO),y)
+CSRCS += pp502x_gpio.c
+endif
+
+ifeq ($(CONFIG_APPLE_IPOD_VIDEO_LCD),y)
+CSRCS += pp502x_lcd.c
+endif
+
 include $(TOPDIR)/boards/Board.mk

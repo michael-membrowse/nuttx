@@ -207,11 +207,11 @@ static void arm64_start_cpu(int cpu_num)
  *   initialized.
  *
  *   The OS initialization logic calls this function repeatedly until each
- *   CPU has been started, 1 through (CONFIG_SMP_NCPUS-1).
+ *   CPU has been started, 1 through (CPU_SETSIZE-1).
  *
  * Input Parameters:
  *   cpu - The index of the CPU being started.  This will be a numeric
- *         value in the range of one to (CONFIG_SMP_NCPUS-1).
+ *         value in the range of one to (CPU_SETSIZE-1).
  *         (CPU 0 is already active)
  *
  * Returned Value:
@@ -239,6 +239,13 @@ int up_cpu_start(int cpu)
 
 void arm64_boot_secondary_c_routine(void)
 {
+#ifdef CONFIG_PERCPU_SECTION
+  write_sysreg(this_cpu() * PERCPU_OFFSET, tpidr_elx);
+#  ifdef CONFIG_BUILD_PROTECTED
+  write_sysreg(this_cpu() * USERSPACE->us_offset_percpu, tpidrro_el0);
+#  endif
+#endif
+
 #ifdef CONFIG_ARCH_HAVE_MPU
   arm64_mpu_init(false);
 #endif
@@ -262,10 +269,6 @@ void arm64_boot_secondary_c_routine(void)
 #if defined(CONFIG_BMP)
   nx_start();
 #elif defined(CONFIG_SMP)
-
-  /* Init idle task to percpu reg */
-
-  up_update_task(current_task(this_cpu()));
 
   arm64_smp_init_top();
 #endif

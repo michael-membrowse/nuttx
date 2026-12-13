@@ -37,6 +37,7 @@
 #include <nuttx/sched_note.h>
 
 #include "sched/sched.h"
+#include "init/init.h"
 #include "xtensa.h"
 
 #include "hardware/esp32_dport.h"
@@ -120,8 +121,7 @@ void IRAM_ATTR xtensa_appcpu_start(void)
    * is to switch to a well-known IDLE thread stack.
    */
 
-  sp = (uint32_t)tcb->stack_base_ptr + tcb->adj_stack_size -
-                 XCPTCONTEXT_SIZE;
+  sp = (uint32_t)tcb->stack_base_ptr + tcb->adj_stack_size;
   __asm__ __volatile__("mov sp, %0\n" : : "r"(sp));
 
   sinfo("CPU%d Started\n", this_cpu());
@@ -170,12 +170,7 @@ void IRAM_ATTR xtensa_appcpu_start(void)
 
   g_appcpu_started = true;
 
-  /* Then switch contexts. This instantiates the exception context of the
-   * tcb at the head of the assigned task list.  In this case, this should
-   * be the CPUs NULL task.
-   */
-
-  xtensa_context_restore();
+  nx_idle_trampoline();
 }
 
 /****************************************************************************
@@ -193,11 +188,11 @@ void IRAM_ATTR xtensa_appcpu_start(void)
  *   initialized.
  *
  *   The OS initialization logic calls this function repeatedly until each
- *   CPU has been started, 1 through (CONFIG_SMP_NCPUS-1).
+ *   CPU has been started, 1 through (CPU_SETSIZE-1).
  *
  * Input Parameters:
  *   cpu - The index of the CPU being started.  This will be a numeric
- *         value in the range of one to (CONFIG_SMP_NCPUS-1).
+ *         value in the range of one to (CPU_SETSIZE-1).
  *         (CPU 0 is already active)
  *
  * Returned Value:
@@ -209,7 +204,7 @@ int up_cpu_start(int cpu)
 {
   uint32_t regval;
 
-  DEBUGASSERT(cpu >= 0 && cpu < CONFIG_SMP_NCPUS && cpu != this_cpu());
+  DEBUGASSERT(cpu >= 0 && cpu < CPU_SETSIZE && cpu != this_cpu());
 
   /* Start CPU1 */
 

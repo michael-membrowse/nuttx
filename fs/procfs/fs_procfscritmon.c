@@ -48,9 +48,6 @@
 
 #include "fs_heap.h"
 
-#if !defined(CONFIG_DISABLE_MOUNTPOINT) && defined(CONFIG_FS_PROCFS) && \
-     defined(CONFIG_SCHED_CRITMONITOR)
-
 /****************************************************************************
  * Pre-processor Definitions
  ****************************************************************************/
@@ -85,9 +82,8 @@ static int     critmon_open(FAR struct file *filep, FAR const char *relpath,
 static int     critmon_close(FAR struct file *filep);
 static ssize_t critmon_read(FAR struct file *filep, FAR char *buffer,
                  size_t buflen);
-static int     critmon_dup(FAR const struct file *oldp,
-                 FAR struct file *newp);
-static int     critmon_stat(FAR const char *relpath, FAR struct stat *buf);
+static ssize_t critmon_write(FAR struct file *filep, FAR const char *buffer,
+                 size_t buflen);
 
 /****************************************************************************
  * Public Data
@@ -103,17 +99,7 @@ const struct procfs_operations g_critmon_operations =
   critmon_open,       /* open */
   critmon_close,      /* close */
   critmon_read,       /* read */
-  NULL,               /* write */
-  NULL,               /* poll */
-
-  critmon_dup,        /* dup */
-
-  NULL,              /* opendir */
-  NULL,              /* closedir */
-  NULL,              /* readdir */
-  NULL,              /* rewinddir */
-
-  critmon_stat        /* stat */
+  critmon_write,      /* write */
 };
 
 /****************************************************************************
@@ -130,18 +116,6 @@ static int critmon_open(FAR struct file *filep, FAR const char *relpath,
   FAR struct critmon_file_s *attr;
 
   finfo("Open '%s'\n", relpath);
-
-  /* PROCFS is read-only.  Any attempt to open with any kind of write
-   * access is not permitted.
-   *
-   * REVISIT:  Write-able proc files could be quite useful.
-   */
-
-  if ((oflags & O_ACCMODE) != O_RDONLY)
-    {
-      ferr("ERROR: Only O_RDONLY supported\n");
-      return -EACCES;
-    }
 
   /* Allocate a container to hold the file attributes */
 
@@ -229,10 +203,6 @@ static ssize_t critmon_read_cpu(FAR struct critmon_file_s *attr,
       maxtime.tv_nsec = 0;
     }
 
-  /* Reset the maximum */
-
-  g_preemp_max[cpu] = 0;
-
   /* Generate output for maximum time pre-emption disabled */
 
   linesize = procfs_snprintf(attr->line, CRITMON_LINELEN, ",%jd.%09ld",
@@ -263,10 +233,6 @@ static ssize_t critmon_read_cpu(FAR struct critmon_file_s *attr,
       maxtime.tv_nsec = 0;
     }
 
-  /* Reset the maximum */
-
-  g_irqdis_max[cpu] = 0;
-
   /* Generate output for maximum time in a critical section */
 
   linesize = procfs_snprintf(attr->line, CRITMON_LINELEN, ",%jd.%09ld",
@@ -296,10 +262,6 @@ static ssize_t critmon_read_cpu(FAR struct critmon_file_s *attr,
       maxtime.tv_sec = 0;
       maxtime.tv_nsec = 0;
     }
-
-  /* Reset the maximum */
-
-  g_busywait_max[cpu] = 0;
 
   /* Generate output for max busywait time to enter csection(get spinlock) */
 
@@ -384,7 +346,7 @@ static ssize_t critmon_read(FAR struct file *filep, FAR char *buffer,
 
   /* Get the status for each CPU  */
 
-  for (cpu = 0; cpu < CONFIG_SMP_NCPUS; cpu++)
+  for (cpu = 0; cpu < CPU_SETSIZE; cpu++)
     {
       ssize_t nbytes = critmon_read_cpu(attr, buffer + ret, buflen - ret,
                                         &offset, cpu);
@@ -405,62 +367,57 @@ static ssize_t critmon_read(FAR struct file *filep, FAR char *buffer,
 }
 
 /****************************************************************************
- * Name: critmon_dup
+ * Name: critmon_reset_tcb
+ ****************************************************************************/
+
+static void critmon_reset_tcb(FAR struct tcb_s *tcb, FAR void *arg)
+{
+  UNUSED(arg);
+
+#if CONFIG_SCHED_CRITMONITOR_MAXTIME_PREEMPTION >= 0
+  tcb->preemp_max = 0;
+#endif
+#if CONFIG_SCHED_CRITMONITOR_MAXTIME_IRQDISABLE >= 0
+  tcb->irqdis_max = 0;
+#endif
+#if CONFIG_SCHED_CRITMONITOR_MAXTIME_BUSYWAIT >= 0
+  tcb->busywait_max = 0;
+#endif
+#if CONFIG_SCHED_CRITMONITOR_MAXTIME_THREAD >= 0
+  tcb->run_max = 0;
+#endif
+}
+
+/****************************************************************************
+ * Name: critmon_write
  *
  * Description:
- *   Duplicate open file data in the new file structure.
+ *   Any write clears the per-CPU maxima and the maxima of every task, so
+ *   that reading /proc/critmon or /proc/<pid>/critmon has no side effect.
  *
  ****************************************************************************/
 
-static int critmon_dup(FAR const struct file *oldp, FAR struct file *newp)
+static ssize_t critmon_write(FAR struct file *filep, FAR const char *buffer,
+                             size_t buflen)
 {
-  FAR struct critmon_file_s *oldattr;
-  FAR struct critmon_file_s *newattr;
+  int cpu;
 
-  finfo("Dup %p->%p\n", oldp, newp);
+  UNUSED(filep);
+  UNUSED(buffer);
 
-  /* Recover our private data from the old struct file instance */
-
-  oldattr = (FAR struct critmon_file_s *)oldp->f_priv;
-  DEBUGASSERT(oldattr);
-
-  /* Allocate a new container to hold the task and attribute selection */
-
-  newattr = fs_heap_malloc(sizeof(struct critmon_file_s));
-  if (!newattr)
+  for (cpu = 0; cpu < CPU_SETSIZE; cpu++)
     {
-      ferr("ERROR: Failed to allocate file attributes\n");
-      return -ENOMEM;
+#if CONFIG_SCHED_CRITMONITOR_MAXTIME_PREEMPTION >= 0
+      g_preemp_max[cpu] = 0;
+#endif
+#if CONFIG_SCHED_CRITMONITOR_MAXTIME_IRQDISABLE >= 0
+      g_irqdis_max[cpu] = 0;
+#endif
+#if CONFIG_SCHED_CRITMONITOR_MAXTIME_BUSYWAIT >= 0
+      g_busywait_max[cpu] = 0;
+#endif
     }
 
-  /* The copy the file attributes from the old attributes to the new */
-
-  memcpy(newattr, oldattr, sizeof(struct critmon_file_s));
-
-  /* Save the new attributes in the new file structure */
-
-  newp->f_priv = (FAR void *)newattr;
-  return OK;
+  nxsched_foreach(critmon_reset_tcb, NULL);
+  return buflen;
 }
-
-/****************************************************************************
- * Name: critmon_stat
- *
- * Description: Return information about a file or directory
- *
- ****************************************************************************/
-
-static int critmon_stat(const char *relpath, struct stat *buf)
-{
-  /* "critmon" is the name for a read-only file */
-
-  memset(buf, 0, sizeof(struct stat));
-  buf->st_mode = S_IFREG | S_IROTH | S_IRGRP | S_IRUSR;
-  return OK;
-}
-
-/****************************************************************************
- * Public Functions
- ****************************************************************************/
-
-#endif /* !CONFIG_DISABLE_MOUNTPOINT && CONFIG_FS_PROCFS && CONFIG_SCHED_CRITMONITOR */

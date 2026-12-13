@@ -68,6 +68,16 @@
 #  define ARCH_ELFDATA_PARM NULL
 #endif
 
+/* The user-space copy of libc in a kernel or protected build cannot call
+ * the kernel cache interface; the loader runs in the kernel only.
+ */
+
+#if !defined(__KERNEL__) && \
+    (defined(CONFIG_BUILD_KERNEL) || defined(CONFIG_BUILD_PROTECTED))
+#  undef up_coherent_dcache
+#  define up_coherent_dcache(start,size)
+#endif
+
 /* Move loader state in and out of the arch_data block, and say which
  * relocation table is being walked.  Nothing for an architecture whose
  * relocations do not need any of it.
@@ -1521,7 +1531,8 @@ int libelf_bind(FAR struct module_s *modp,
           switch (loadinfo->shdr[i].sh_type)
             {
               case SHT_REL:
-                if ((loadinfo->shdr[infosec].sh_flags & SHF_ALLOC) == 0)
+                if ((loadinfo->shdr[infosec].sh_flags & SHF_ALLOC) == 0 ||
+                    loadinfo->shdr[infosec].sh_addr == 0)
                   {
                     continue;
                   }
@@ -1529,7 +1540,8 @@ int libelf_bind(FAR struct module_s *modp,
                 ret = libelf_relocate(modp, loadinfo, i, exports, nexports);
                 break;
               case SHT_RELA:
-                if ((loadinfo->shdr[infosec].sh_flags & SHF_ALLOC) == 0)
+                if ((loadinfo->shdr[infosec].sh_flags & SHF_ALLOC) == 0 ||
+                    loadinfo->shdr[infosec].sh_addr == 0)
                   {
                     continue;
                   }

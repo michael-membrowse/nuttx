@@ -130,9 +130,6 @@ static int     part_procfs_close(FAR struct file *filep);
 static ssize_t part_procfs_read(FAR struct file *filep, FAR char *buffer,
                  size_t buflen);
 
-static int     part_procfs_dup(FAR const struct file *oldp,
-                 FAR struct file *newp);
-
 #if 0 /* Not implemented */
 static int     part_procfs_opendir(const char *relpath,
                  FAR struct fs_dirent_s *dir);
@@ -142,8 +139,6 @@ static int     part_procfs_readdir(FAR struct fs_dirent_s *dir,
 static int     part_procfs_rewinddir(FAR struct fs_dirent_s *dir);
 #endif
 
-static int     part_procfs_stat(FAR const char *relpath,
-                 FAR struct stat *buf);
 #endif
 
 /****************************************************************************
@@ -158,17 +153,6 @@ const struct procfs_operations g_part_operations =
   part_procfs_open,       /* open */
   part_procfs_close,      /* close */
   part_procfs_read,       /* read */
-  NULL,                   /* write */
-  NULL,                   /* poll */
-
-  part_procfs_dup,        /* dup */
-
-  NULL,                   /* opendir */
-  NULL,                   /* closedir */
-  NULL,                   /* readdir */
-  NULL,                   /* rewinddir */
-
-  part_procfs_stat        /* stat */
 };
 #endif
 
@@ -488,6 +472,22 @@ static int part_ioctl(FAR struct mtd_dev_s *dev, int cmd, unsigned long arg)
         }
         break;
 
+      case MTDIOC_ECCTRAPDIS:
+      case MTDIOC_ECCTRAPEN:
+        {
+          /* Adjust the block range as defined in mtd_ecc_traparea_s
+           * structure to the parent partition offset.
+           */
+
+          FAR struct mtd_ecc_traparea_s *trap =
+            (FAR struct mtd_ecc_traparea_s *)arg;
+
+          trap->startblock = priv->firstblock + trap->startblock;
+
+          ret = priv->parent->ioctl(priv->parent, cmd, arg);
+        }
+        break;
+
       default:
         {
           /* Pass any unhandled ioctl() calls to the underlying driver */
@@ -756,64 +756,6 @@ static ssize_t part_procfs_read(FAR struct file *filep, FAR char *buffer,
   return total;
 }
 
-/****************************************************************************
- * Name: part_procfs_dup
- *
- * Description:
- *   Duplicate open file data in the new file structure.
- *
- ****************************************************************************/
-
-static int part_procfs_dup(FAR const struct file *oldp,
-                           FAR struct file *newp)
-{
-  FAR struct part_procfs_file_s *oldattr;
-  FAR struct part_procfs_file_s *newattr;
-
-  finfo("Dup %p->%p\n", oldp, newp);
-
-  /* Recover our private data from the old struct file instance */
-
-  oldattr = (FAR struct part_procfs_file_s *)oldp->f_priv;
-  DEBUGASSERT(oldattr);
-
-  /* Allocate a new container to hold the task and attribute selection */
-
-  newattr = (FAR struct part_procfs_file_s *)
-            kmm_zalloc(sizeof(struct part_procfs_file_s));
-  if (!newattr)
-    {
-      ferr("ERROR: Failed to allocate file attributes\n");
-      return -ENOMEM;
-    }
-
-  /* The copy the file attribute from the old attributes to the new */
-
-  memcpy(newattr, oldattr, sizeof(struct part_procfs_file_s));
-
-  /* Save the new attributes in the new file structure */
-
-  newp->f_priv = (FAR void *)newattr;
-  return OK;
-}
-
-/****************************************************************************
- * Name: part_procfs_stat
- *
- * Description: Return information about a file or directory
- *
- ****************************************************************************/
-
-static int part_procfs_stat(const char *relpath, struct stat *buf)
-{
-  /* File/directory size, access block size */
-
-  buf->st_mode = S_IFREG | S_IROTH | S_IRGRP | S_IRUSR;
-  buf->st_size    = 0;
-  buf->st_blksize = 0;
-  buf->st_blocks  = 0;
-  return OK;
-}
 #endif
 
 /****************************************************************************

@@ -309,6 +309,16 @@ int arp_send(in_addr_t ipaddr)
       return OK;
     }
 
+  /* Nothing to send if the address is already in the ARP table */
+
+  netdev_lock(dev);
+  ret = arp_find(ipaddr, NULL, dev);
+  netdev_unlock(dev);
+  if (ret >= 0)
+    {
+      return OK;
+    }
+
   /* Allocate resources to receive a callback.  This and the following
    * initialization is performed with the network lock because we don't
    * want anything to happen until we are ready.
@@ -418,7 +428,7 @@ int arp_send(in_addr_t ipaddr)
 
       /* Notify the device driver that new TX data is available. */
 
-      netdev_txnotify_dev(dev, ARP_POLL);
+      netdev_txnotify(dev, ARP_POLL);
 
       /* Wait for the send to complete or an error to occur.
        * nxsem_tickwait will also terminate if a signal is received.
@@ -563,7 +573,7 @@ int arp_send_async(in_addr_t ipaddr, arp_send_finish_cb_t cb)
 
   /* Notify the device driver that new TX data is available. */
 
-  netdev_txnotify_dev(dev, ARP_POLL);
+  netdev_txnotify(dev, ARP_POLL);
 
 errout_with_lock:
   netdev_unlock(dev);

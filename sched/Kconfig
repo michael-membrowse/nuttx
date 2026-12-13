@@ -412,11 +412,6 @@ config IRQ_NWORKS
 	---help---
 		The max num of active irq wqueue.
 
-config IRQ_WORK_SECTION
-	string "The section where irq stack is located"
-	---help---
-		The section where irq stack is located.
-
 config IRQ_WORK_STACKSIZE
 	int "The default stack size for isr wqueue"
 	default DEFAULT_TASK_STACKSIZE
@@ -486,19 +481,48 @@ config PERCPU_SECTION
 
 endchoice
 
-config SMP_NCPUS
-	int "Number of CPUs"
+config CPU_CALL_POOL_COUNT
+	int "Number of pre-allocated CPU call cookies"
+	depends on BMP
+	default 16
+	---help---
+		Number of pre-allocated cpu_call cookies used by synchronous
+		and asynchronous cross-CPU calls in BMP (Bound Multi-Processing)
+		mode.
+
+		In BMP mode each CPU runs an independent scheduler and owns
+		its own readytorun list. A non-zero pool enables the ack-based
+		wakeup path in nxsched_cpu_call_handler(): after the target CPU
+		finishes the request, it posts an ack back into the source CPU's
+		call queue and triggers the source CPU to run nxsem_post() on
+		its own side, so the caller's waiter TCB is re-queued to the
+		correct CPU.
+
+		Setting this to 0 (or selecting SMP instead of BMP) falls back
+		to direct cross-CPU nxsem_post() from the target CPU, which is
+		only valid under SMP where all CPUs share one scheduler. Under
+		BMP it leaves the waiter on the wrong CPU's readytorun list and
+		the caller will hang forever.
+
+		SMP and UP builds do not use this pool; they rely on stack-
+		allocated cookies in the caller context.
+
+config NCPUS
+	int "Number of CPUs we will use"
 	default 4 if !UP
 	default 1
 	range 1 32
 	---help---
-		This value identifies the number of CPUs supported by the processor
-		that will be used for SMP.
+		Number of physical CPU cores the image supports.
 
-		If CONFIG_DEBUG_FEATURES is enabled, then the value one is permitted
-		for CONFIG_SMP_NCPUS.  This is not normally a valid setting for an
-		SMP configuration.  However, running the SMP logic in a single CPU
-		configuration is useful during certain testing.
+		SMP    : a single scheduler drives all of them and tasks migrate
+		         freely between cores.
+		BMP    : each core runs an independent scheduler out of the same
+		         image, so a core never schedules work onto another one.
+		UP/AMP : a single core from this OS instance's point of view.
+
+		The number of *schedulable* cores is CPU_SETSIZE (sys/types.h): it
+		         equals CONFIG_NCPUS under SMP and 1 otherwise.
 
 config SMP_DEFAULT_CPUSET
 	hex "Default CPU bit set"
@@ -546,6 +570,13 @@ config INIT_PRIORITY
 	default 100
 	---help---
 		The priority of the user initialization thread.
+
+config INIT_HEAPSIZE
+	int "init thread heapsize"
+	depends on MM_TASK_HEAP
+	default MM_TASK_HEAP_DEFAULT_SIZE
+	---help---
+		The heapsize of the user initialization thread.
 
 if INIT_ENTRY
 config INIT_ENTRYPOINT
@@ -763,8 +794,8 @@ if SCHED_SPORADIC
 
 config SCHED_SPORADIC_MAXREPL
 	int "Maximum number of replenishments"
-	default 3
-	range 1 255
+	default 4
+	range 4 255
 	---help---
 		Controls the size of allocated replenishment structures and, hence,
 		also limits the maximum number of replenishments.
@@ -952,6 +983,7 @@ config SCHED_WAITPID
 config SCHED_DUMP_LEAK
 	bool "Enable catch task memory leak"
 	default n
+	depends on MM_RECORD_PID
 	---help---
 		When this option is enabled, the task's outstanding memory allocations
 		are printed using syslog. This helps catch any memory allocated by the
@@ -1105,14 +1137,39 @@ endmenu # Pthread Options
 
 menu "Performance Monitoring"
 
+config PERF_EVENTS
+	bool "Support Perf Events"
+	default n
+	select HRTIMER
+	---help---
+		Enable to support perf events: a Linux-perf-compatible event
+		framework under sched/perf.  Provides software PMUs (cpu-clock,
+		task-clock and software events), per-task inheritance, an mmap
+		ring buffer for sample records and the perf_event_open()
+		userspace API.  Hardware PMU backends register through the
+		pmu_ops_s registry.
+
 config SCHED_IRQMONITOR
 	bool "Enable IRQ monitoring"
 	default n
-	depends on FS_PROCFS
 	---help---
-		Enabling counting of interrupts from all interrupt sources.  These
-		counts will be available in the mounted procfs file systems at the
-		top-level file, "irqs".
+		Enable per-IRQ counting, execution-time and nest-level tracking
+		for every attached interrupt source.  The collected data is held
+		in the kernel and is independent of any specific output channel:
+		it can be exposed to user space via procfs (see
+		SCHED_IRQMONITOR_PROCFS), consumed by the in-kernel latency
+		watchdog (see SCHED_CRITMONITOR_MAXTIME_IRQ), or reported via any
+		tracing/diagnostics subsystem.
+
+config SCHED_IRQMONITOR_PROCFS
+	bool "Export IRQ monitor via procfs (/proc/irqs)"
+	default y
+	depends on SCHED_IRQMONITOR && FS_PROCFS && !DISABLE_MOUNTPOINT
+	---help---
+		Make the statistics collected by SCHED_IRQMONITOR readable from
+		user space through the procfs top-level file "irqs".  Disable
+		this if monitoring is consumed entirely in-kernel (panic on
+		latency threshold, tracing, DFX) and procfs is not mounted.
 
 config SCHED_CRITMONITOR
 	bool "Enable Critical Section monitoring"
@@ -1126,6 +1183,12 @@ config SCHED_CRITMONITOR
 		the hardware can respond with the interrupt.  Disabling pre-emption
 		adds jitter in the time from when the event is posted in the
 		interrupt handler until the task that responds to the event can run.
+
+		The measurement logic is self-contained in the scheduler and is
+		independent of any output channel.  To read the collected data
+		from user space via procfs, also enable SCHED_CRITMONITOR_PROCFS.
+		The in-kernel latency watchdog (SCHED_CRITMONITOR_MAXTIME_*) works
+		regardless of procfs.
 
 if SCHED_CRITMONITOR
 
@@ -1187,6 +1250,17 @@ config SCHED_CRITMONITOR_MAXTIME_WDOG
 		Wdog callback execution time should be smaller than
 		SCHED_CRITMONITOR_MAXTIME_WDOG, or system will give a warning.
 		For debugging system latency, 0 means disabled.
+
+config SCHED_CRITMONITOR_PROCFS
+	bool "Export critical section monitor via procfs"
+	default y
+	depends on FS_PROCFS && !DISABLE_MOUNTPOINT
+	---help---
+		Expose the statistics collected by SCHED_CRITMONITOR (per-thread
+		execution/preemption/IRQ-disable/busywait hold times and the
+		system-wide maxima) to user space through the procfs file
+		"critmon" and the per-task entries under "/proc/<pid>/".
+		Disable this to keep monitoring active in-kernel only.
 
 endif # SCHED_CRITMONITOR
 
@@ -1403,15 +1477,13 @@ config SCHED_INSTRUMENTATION_FILTER
 config SCHED_INSTRUMENTATION_FILTER_DEFAULT_MODE
 	hex "Default instrumentation filter mode"
 	depends on SCHED_INSTRUMENTATION_FILTER
-	default 0x3f
+	default 0x0
 	---help---
 		Default mode of the instrumentation filter logic.
-			Bit 0 = Enable instrumentation
-			Bit 1 = Enable switch instrumentation
-			Bit 2 = Enable syscall instrumentation
-			Bit 3 = Enable IRQ instrumentation
-			Bit 4 = Enable dump instrumentation
-			Bit 5 = Enable collecting syscall arguments
+		Each bit corresponds to an enumeration value in enum note_type_e.
+		For example, if bit 0 is 1, NOTE_START is disabled.
+		Bit 0 represents the global enable bit, 0x0 means all events are
+		enabled by default, 0x01 means all events are disabled by default.
 
 config SCHED_INSTRUMENTATION_CPUSET
 	hex "CPU bit set"
@@ -1486,6 +1558,14 @@ config SCHED_INSTRUMENTATION_SYSCALL
 
 			void sched_note_syscall_enter(int nr, int argc, ...);
 			void sched_note_syscall_leave(int nr, uintptr_t result);
+
+config SCHED_INSTRUMENTATION_FILTER_SYSCALL_ARGS
+	bool "Record syscall arguments"
+	depends on SCHED_INSTRUMENTATION_SYSCALL
+	default n
+	---help---
+		Record syscall arguments.
+		When this option is enabled, the syscall arguments will be recorded.
 
 config SCHED_INSTRUMENTATION_IRQHANDLER
 	bool "Interrupt handler monitor hooks"
@@ -2337,17 +2417,9 @@ config CUSTOM_SEMAPHORE_MAXVALUE
 		Enable to support custom max value for semaphores.
 		When this option is enabled, the max value of a semaphore can be set
 
-config HRTIMER
-	bool "High resolution timer support"
-	default n
-	---help---
-		Enable to support high resolution timer
-
-if HRTIMER
-
 choice
 	prompt "HRTimer management data structure type"
-	default HRTIMER_TREE
+	default HRTIMER_LIST
 
 config HRTIMER_LIST
 	bool "List-based timer management"
@@ -2384,5 +2456,3 @@ config HRTIMER_PRECISION_SHIFT
 		  10 - 1024 ns (~1 us) precision
 		  15 - 32768 ns (~32 us) precision
 		  20 - 1048576 ns (~1 ms) precision
-
-endif # HRTIMER

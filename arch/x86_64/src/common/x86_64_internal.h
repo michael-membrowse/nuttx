@@ -153,10 +153,8 @@ extern const uintptr_t g_idle_topstack;
 
 /* Address of the saved user stack pointer */
 
-#if CONFIG_ARCH_INTERRUPTSTACK > 3
 extern uint8_t g_intstackalloc[];
 extern uint8_t g_isrstackalloc[];
-#endif
 
 /* These symbols are setup by the linker script. */
 
@@ -179,6 +177,84 @@ extern uint8_t _etbss[];           /* End+1 of .tbss */
  * Inline Functions
  ****************************************************************************/
 
+static inline_function uint64_t rdtscp(void)
+{
+  uint32_t lo;
+  uint32_t hi;
+
+  __asm__ volatile("rdtscp" : "=a" (lo), "=d" (hi)::"ecx", "memory");
+  return (uint64_t)lo | (((uint64_t)hi) << 32);
+}
+
+static inline_function uint64_t rdtsc(void)
+{
+  uint32_t lo;
+  uint32_t hi;
+
+  __asm__ volatile("rdtsc" : "=a" (lo), "=d" (hi)::"memory");
+  return (uint64_t)lo | (((uint64_t)hi) << 32);
+}
+
+static inline_function void set_pcid(uint64_t pcid)
+{
+  if (pcid < 4095)
+    {
+      __asm__ volatile("mov %%cr3, %%rbx; andq $-4096, %%rbx; or %0, "
+                       "%%rbx; mov %%rbx, %%cr3;"
+                       ::"g"(pcid):"memory", "rbx", "rax");
+    }
+}
+
+static inline_function unsigned long read_msr(unsigned int msr)
+{
+  uint32_t low;
+  uint32_t high;
+
+  __asm__ volatile("rdmsr" : "=a" (low), "=d" (high) : "c" (msr));
+  return low | ((unsigned long)high << 32);
+}
+
+static inline_function noinstrument_function
+void write_msr(unsigned int msr, unsigned long val)
+{
+  __asm__ volatile("wrmsr"
+                   : /* no output */
+                   : "c" (msr), "a" (val), "d" (val >> 32)
+                   : "memory");
+}
+
+static inline_function void apic_write(unsigned int offset,
+                                       unsigned long val)
+{
+#ifdef CONFIG_ARCH_X86_64_X2APIC
+  write_msr((offset >> 4) + MSR_X2APIC_BASE, val);
+#else
+  uintptr_t addr = APIC_BASE + offset;
+
+  /* xAPIC access must be 32-bit aligned */
+
+  *((FAR volatile uint32_t *)addr) = val;
+#endif
+}
+
+static inline_function unsigned long apic_read(unsigned int offset)
+{
+#ifdef CONFIG_ARCH_X86_64_X2APIC
+  return read_msr((offset >> 4) + MSR_X2APIC_BASE);
+#else
+  uintptr_t addr = APIC_BASE + offset;
+
+  /* xAPIC access must be 32-bit aligned */
+
+  return *((FAR volatile uint32_t *)addr);
+#endif
+}
+
+static inline_function unsigned int up_apic_cpu_id(void)
+{
+  return apic_read(APIC_ID);
+}
+
 static inline uintptr_t x86_64_idle_topstack(int cpu)
 {
   return g_idle_topstack +
@@ -193,6 +269,26 @@ static inline void x86_64_cpuid(uint32_t leaf, uint32_t subleaf,
                    : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
                    : "a" (leaf), "c" (subleaf)
                    : "memory");
+}
+
+/* Check if HardWare-controlled Performance-state(HWP) is available via
+ * CPUID.06H:EAX[7]
+ */
+
+static inline bool x86_64_hwp_is_available(void)
+{
+  uint32_t eax;
+  uint32_t ebx;
+  uint32_t ecx;
+  uint32_t edx;
+
+  x86_64_cpuid(0x6, 0, &eax, &ebx, &ecx, &edx);
+
+  UNUSED(ebx);
+  UNUSED(ecx);
+  UNUSED(edx);
+
+  return (eax & (1u << 7)) != 0;
 }
 
 #ifdef CONFIG_ARCH_KERNEL_STACK
@@ -242,6 +338,7 @@ void x86_64_decodeirq(uint64_t *regs);
 void weak_function x86_64_dmainitialize(void);
 #endif
 void x86_64_fullcontextrestore(uint64_t *restoreregs) noreturn_function;
+void x86_64_restore_unlocked(struct tcb_s *tcb) noreturn_function;
 void x86_64_switchcontext(uint64_t *saveregs, uint64_t *restoreregs);
 void x86_64_sigdeliver(void);
 void x86_64_lowputc(char ch);
@@ -311,6 +408,12 @@ void x86_64_tlb_shootdown(void);
 /* Defined in intel64_irq.c */
 
 void x86_64_icr_write(uint8_t cpu, uint32_t delivery);
+
+/* Defined in x86_64_getintstack.c */
+
+#if CONFIG_ARCH_INTERRUPTSTACK > 3
+uintptr_t x86_64_get_isrstackbase(int cpu);
+#endif
 
 #endif /* __ASSEMBLY__ */
 

@@ -88,6 +88,19 @@ int nxsem_post_slow(FAR sem_t *sem)
 
   flags = enter_critical_section();
 
+#ifdef CONFIG_ARCH_HAVE_FORK
+  /* A semaphore that fork() copied has the waiters of the parent.  The
+   * holder of a copied mutex is a thread of the parent: usually the thread
+   * that called fork(), which is the caller in the child.  Thus the caller
+   * releases it.
+   */
+
+  if (nxsem_drop_copied_waiters(sem) && mutex)
+    {
+      atomic_set(NXSEM_MHOLDER(sem), NXSEM_MAKE_MHOLDER(nxsched_gettid()));
+    }
+#endif
+
   if (mutex)
     {
       /* Mutex post from interrupt context is not allowed */
@@ -102,9 +115,14 @@ int nxsem_post_slow(FAR sem_t *sem)
        * called from nxsem_reset.  The comparison uses the same encoding
        * as the lock side so that a context whose id is -ESRCH, which is
        * what a task being torn down reports, still matches its own lock.
+       *
+       * Not for a mutex in user memory: user code can write the holder
+       * word, and pthread_mutex_unlock() of a normal mutex can come from a
+       * thread that does not hold it.  The post goes on with that value.
        */
 
-      DEBUGASSERT(mholder == (NXSEM_MBLOCKING_BIT | NXSEM_MRESET) ||
+      DEBUGASSERT(NXSEM_USER(sem) ||
+                  mholder == (NXSEM_MBLOCKING_BIT | NXSEM_MRESET) ||
                   (mholder & (~NXSEM_MBLOCKING_BIT)) ==
                   NXSEM_MAKE_MHOLDER(nxsched_gettid()));
 

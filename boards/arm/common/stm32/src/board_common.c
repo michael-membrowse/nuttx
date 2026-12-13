@@ -57,17 +57,9 @@
 #  include "stm32_wdg.h"
 #endif
 
-/* Per-family I2C headers until all STM32 I2C drivers are unified */
-
 #ifdef HAVE_I2C_DRIVER
 #  include <nuttx/i2c/i2c_master.h>
-#  if defined(CONFIG_ARCH_CHIP_STM32L4)
-#    include "stm32l4_i2c.h"
-#  elif defined(CONFIG_ARCH_CHIP_STM32WB)
-#    include "stm32wb_i2c.h"
-#  else
-#    include "stm32_i2c.h"
-#  endif
+#  include "stm32_i2c.h"
 #endif
 
 #ifdef HAVE_CAN_SETUP
@@ -84,6 +76,9 @@
 
 #ifdef CONFIG_BOARD_STM32_IKS01A2
 #  include "stm32_iks01a2.h"
+#endif
+#ifdef CONFIG_BOARD_STM32_EEPRMA1
+#  include "stm32_eeprma1.h"
 #endif
 
 #include "board_common.h"
@@ -248,6 +243,17 @@ int stm32_common_initialize(void)
   if (ret < 0)
     {
       syslog(LOG_ERR, "ERROR: board_iks01a2_initialize() failed: %d\n",
+             ret);
+    }
+#endif
+
+#ifdef CONFIG_BOARD_STM32_EEPRMA1
+  /* Register the X-NUCLEO-EEPRMA1 EEPROMs */
+
+  ret = board_eeprma1_initialize();
+  if (ret < 0)
+    {
+      syslog(LOG_ERR, "ERROR: board_eeprma1_initialize() failed: %d\n",
              ret);
     }
 #endif

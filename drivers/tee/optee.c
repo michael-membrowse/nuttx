@@ -139,8 +139,10 @@ static int optee_ioctl(FAR struct file *filep, int cmd,
 /* File operation functions for shm fds. */
 
 static int optee_shm_close(FAR struct file *filep);
+#ifdef CONFIG_FS_FILEMAP
 static int optee_shm_mmap(FAR struct file *filep,
                           FAR struct mm_map_entry_s *map);
+#endif
 
 /****************************************************************************
  * Private Data
@@ -156,15 +158,14 @@ static const struct file_operations g_optee_ops =
   NULL,            /* write */
   NULL,            /* seek */
   optee_ioctl,     /* ioctl */
-  NULL,            /* mmap */
-  NULL,            /* truncate */
-  NULL             /* poll */
 };
 
 static const struct file_operations g_optee_shm_ops =
 {
   .close = optee_shm_close,
+#ifdef CONFIG_FS_FILEMAP
   .mmap = optee_shm_mmap,
+#endif
 };
 
 static struct inode g_optee_shm_inode =
@@ -433,6 +434,7 @@ errout_with_msg:
   return ret;
 }
 
+#ifdef CONFIG_FS_FILEMAP
 static int optee_shm_munmap(FAR struct task_group_s *group,
                             FAR struct mm_map_entry_s *entry,
                             FAR void *start,
@@ -449,6 +451,7 @@ static int optee_shm_munmap(FAR struct task_group_s *group,
   optee_shm_free(shm);
   return ret;
 }
+#endif
 
 /****************************************************************************
  * Name: optee_shm_close
@@ -477,6 +480,7 @@ static int optee_shm_close(FAR struct file *filep)
   return 0;
 }
 
+#ifdef CONFIG_FS_FILEMAP
 /****************************************************************************
  * Name: optee_shm_mmap
  *
@@ -545,6 +549,7 @@ static int optee_shm_mmap(FAR struct file *filep,
 
   return ret;
 }
+#endif
 
 /****************************************************************************
  * Name: optee_open
@@ -632,9 +637,17 @@ static int optee_close(FAR struct file *filep)
         }
       else
         {
-          /* The content recorded in priv is about to become invalid;
-           * we set shm->priv = NULL here
+          /* Still mapped, so optee_shm_munmap() will release the shm later.
+           * Unregister it here, while priv is still valid, and clear the
+           * flag to keep the late optee_shm_free() from doing it again.
            */
+
+          if (!(shm->flags & TEE_SHM_SUPP) &&
+              (shm->flags & TEE_SHM_REGISTER))
+            {
+              optee_shm_unregister(priv, shm);
+              shm->flags &= ~TEE_SHM_REGISTER;
+            }
 
           shm->priv = NULL;
         }
@@ -1517,14 +1530,24 @@ err:
 
 void optee_shm_free(FAR struct optee_shm *shm)
 {
-  if (!shm || !shm->priv)
+  if (shm == NULL)
     {
       return;
     }
 
-  if (!(shm->flags & TEE_SHM_SUPP) && (shm->flags & TEE_SHM_REGISTER))
+  /* The shm may outlive the context which created it: only the priv
+   * dependent bookkeeping has to be skipped then, the object itself is
+   * always returned to the heap.
+   */
+
+  if (shm->priv != NULL)
     {
-      optee_shm_unregister(shm->priv, shm);
+      if (!(shm->flags & TEE_SHM_SUPP) && (shm->flags & TEE_SHM_REGISTER))
+        {
+          optee_shm_unregister(shm->priv, shm);
+        }
+
+      idr_remove(shm->priv->shms, shm->id);
     }
 
   if (shm->flags & TEE_SHM_ALLOC)
@@ -1532,7 +1555,6 @@ void optee_shm_free(FAR struct optee_shm *shm)
       kmm_free((FAR void *)(uintptr_t)shm->vaddr);
     }
 
-  idr_remove(shm->priv->shms, shm->id);
   kmm_free(shm);
 }
 

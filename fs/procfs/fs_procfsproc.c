@@ -41,11 +41,9 @@
 #include <nuttx/debug.h>
 #include <malloc.h>
 #include <execinfo.h>
+#include <time.h>
 
-#ifdef CONFIG_SCHED_CRITMONITOR
-#  include <time.h>
-#endif
-
+#include <nuttx/clock.h>
 #include <nuttx/addrenv.h>
 #include <nuttx/arch.h>
 #include <nuttx/nuttx.h>
@@ -63,10 +61,6 @@
 #include <nuttx/lib/lib.h>
 
 #include "fs_heap.h"
-
-#if !defined(CONFIG_SCHED_CPULOAD_NONE) || defined(CONFIG_SCHED_CRITMONITOR)
-#  include <nuttx/clock.h>
-#endif
 
 #ifndef CONFIG_FS_PROCFS_EXCLUDE_PROCESS
 
@@ -96,10 +90,10 @@ enum proc_node_e
 #ifndef CONFIG_SCHED_CPULOAD_NONE
   PROC_LOADAVG,                       /* Average CPU utilization */
 #endif
-#ifdef CONFIG_SCHED_CRITMONITOR
+#ifdef CONFIG_SCHED_CRITMONITOR_PROCFS
   PROC_CRITMON,                       /* Critical section monitor */
 #endif
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
   PROC_HEAP,                          /* Task heap info */
 #endif
 #ifdef CONFIG_DEBUG_MM
@@ -188,12 +182,12 @@ static ssize_t proc_loadavg(FAR struct proc_file_s *procfile,
                  FAR struct tcb_s *tcb, FAR char *buffer, size_t buflen,
                  off_t offset);
 #endif
-#ifdef CONFIG_SCHED_CRITMONITOR
+#ifdef CONFIG_SCHED_CRITMONITOR_PROCFS
 static ssize_t proc_critmon(FAR struct proc_file_s *procfile,
                  FAR struct tcb_s *tcb, FAR char *buffer, size_t buflen,
                  off_t offset);
 #endif
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
 static ssize_t proc_heap(FAR struct proc_file_s *procfile,
                          FAR struct tcb_s *tcb, FAR char *buffer,
                          size_t buflen, off_t offset);
@@ -230,8 +224,6 @@ static ssize_t proc_read(FAR struct file *filep, FAR char *buffer,
                  size_t buflen);
 static ssize_t proc_write(FAR struct file *filep, FAR const char *buffer,
                  size_t buflen);
-static int     proc_dup(FAR const struct file *oldp,
-                 FAR struct file *newp);
 
 static int     proc_opendir(const char *relpath,
                  FAR struct fs_dirent_s **dir);
@@ -262,8 +254,6 @@ const struct procfs_operations g_proc_operations =
   proc_read,          /* read */
   proc_write,         /* write */
   NULL,               /* poll */
-
-  proc_dup,           /* dup */
 
   proc_opendir,       /* opendir */
   proc_closedir,      /* closedir */
@@ -297,14 +287,14 @@ static const struct proc_node_s g_loadavg =
 };
 #endif
 
-#ifdef CONFIG_SCHED_CRITMONITOR
+#ifdef CONFIG_SCHED_CRITMONITOR_PROCFS
 static const struct proc_node_s g_critmon =
 {
   "critmon",       "critmon", PROC_CRITMON,     DTYPE_FILE        /* Critical Section Monitor */
 };
 #endif
 
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
 static const struct proc_node_s g_heap =
 {
   "heap",         "heap",   PROC_HEAP,          DTYPE_FILE        /* Task heap info */
@@ -355,10 +345,10 @@ static FAR const struct proc_node_s * const g_nodeinfo[] =
 #ifndef CONFIG_SCHED_CPULOAD_NONE
   &g_loadavg,      /* Average CPU utilization */
 #endif
-#ifdef CONFIG_SCHED_CRITMONITOR
+#ifdef CONFIG_SCHED_CRITMONITOR_PROCFS
   &g_critmon,      /* Critical section Monitor */
 #endif
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
   &g_heap,         /* Task heap info */
 #endif
 #ifdef CONFIG_DEBUG_MM
@@ -384,10 +374,10 @@ static const struct proc_node_s * const g_level0info[] =
 #ifndef CONFIG_SCHED_CPULOAD_NONE
   &g_loadavg,      /* Average CPU utilization */
 #endif
-#ifdef CONFIG_SCHED_CRITMONITOR
+#ifdef CONFIG_SCHED_CRITMONITOR_PROCFS
   &g_critmon,      /* Critical section monitor */
 #endif
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
   &g_heap,         /* Task heap info */
 #endif
 #ifdef CONFIG_DEBUG_MM
@@ -792,7 +782,7 @@ static ssize_t proc_loadavg(FAR struct proc_file_s *procfile,
  * Name: proc_critmon
  ****************************************************************************/
 
-#ifdef CONFIG_SCHED_CRITMONITOR
+#ifdef CONFIG_SCHED_CRITMONITOR_PROCFS
 static ssize_t proc_critmon(FAR struct proc_file_s *procfile,
                             FAR struct tcb_s *tcb, FAR char *buffer,
                             size_t buflen, off_t offset)
@@ -826,10 +816,6 @@ static ssize_t proc_critmon(FAR struct proc_file_s *procfile,
       maxtime.tv_nsec = 0;
     }
 
-  /* Reset the maximum */
-
-  tcb->preemp_max = 0;
-
   /* Generate output for maximum time pre-emption disabled */
 
   linesize = procfs_snprintf(procfile->line, STATUS_LINELEN, "%jd.%09ld %p,",
@@ -862,10 +848,6 @@ static ssize_t proc_critmon(FAR struct proc_file_s *procfile,
       maxtime.tv_nsec = 0;
     }
 
-  /* Reset the maximum */
-
-  tcb->irqdis_max = 0;
-
   /* Generate output for maximum time in a critical section */
 
   linesize = procfs_snprintf(procfile->line, STATUS_LINELEN, "%jd.%09ld %p,",
@@ -897,10 +879,6 @@ static ssize_t proc_critmon(FAR struct proc_file_s *procfile,
       maxtime.tv_sec = 0;
       maxtime.tv_nsec = 0;
     }
-
-  /* Reset the maximum */
-
-  tcb->busywait_max = 0;
 
   /* Generate output for max busywait time */
 
@@ -960,9 +938,6 @@ static ssize_t proc_critmon(FAR struct proc_file_s *procfile,
       maxtime.tv_nsec = 0;
     }
 
-  /* Reset the maximum */
-
-  tcb->run_max = 0;
   perf_convert(tcb->run_time, &runtime);
 
   /* Output the maximum time the thread has run and
@@ -989,7 +964,7 @@ static ssize_t proc_critmon(FAR struct proc_file_s *procfile,
  * Name: proc_heap
  ****************************************************************************/
 
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
 static ssize_t proc_heap(FAR struct proc_file_s *procfile,
                          FAR struct tcb_s *tcb, FAR char *buffer,
                          size_t buflen, off_t offset)
@@ -1002,8 +977,10 @@ static ssize_t proc_heap(FAR struct proc_file_s *procfile,
   struct malltask task;
 
   task.pid = tcb->pid;
+#ifdef CONFIG_MM_RECORD_SEQNO
   task.seqmin = 0;
   task.seqmax = ULONG_MAX;
+#endif
 #ifdef CONFIG_MM_KERNEL_HEAP
   if ((tcb->flags & TCB_FLAG_TTYPE_MASK) == TCB_FLAG_TTYPE_KERNEL)
     {
@@ -1018,7 +995,7 @@ static ssize_t proc_heap(FAR struct proc_file_s *procfile,
   /* Show the heap alloc size */
 
   linesize   = procfs_snprintf(procfile->line, STATUS_LINELEN,
-                               "%-12s%d\n", "AllocSize:", info.uordblks);
+                               "%-12s%zu\n", "AllocSize:", info.uordblks);
   copysize   = procfs_memcpy(procfile->line, linesize, buffer, remaining,
                              &offset);
 
@@ -1034,7 +1011,7 @@ static ssize_t proc_heap(FAR struct proc_file_s *procfile,
   /* Show the heap alloc block */
 
   linesize   = procfs_snprintf(procfile->line, STATUS_LINELEN,
-                               "%-12s%d\n", "AllocBlks:", info.aordblks);
+                               "%-12s%zu\n", "AllocBlks:", info.aordblks);
   totalsize += procfs_memcpy(procfile->line, linesize, buffer, remaining,
                              &offset);
   return totalsize;
@@ -1359,8 +1336,8 @@ static ssize_t proc_groupfd(FAR struct proc_file_s *procfile, int count,
 {
   FAR struct tcb_s *tcb;
   FAR char *path;
-#if CONFIG_FS_BACKTRACE > 0
-  FAR void *backtrace[CONFIG_FS_BACKTRACE];
+#ifdef CONFIG_FS_BACKTRACE
+  FAR void *bt;
 #endif
   irqstate_t flags;
   size_t remaining;
@@ -1381,7 +1358,7 @@ static ssize_t proc_groupfd(FAR struct proc_file_s *procfile, int count,
   linesize   = procfs_snprintf(procfile->line, STATUS_LINELEN,
                                "\n%-3s %-7s %-4s %-9s %-14s %s\n",
                                "FD", "OFLAGS", "TYPE", "POS", "PATH",
-#if CONFIG_FS_BACKTRACE > 0
+#ifdef CONFIG_FS_BACKTRACE
                                "BACKTRACE"
 #else
                                ""
@@ -1425,10 +1402,10 @@ static ssize_t proc_groupfd(FAR struct proc_file_s *procfile, int count,
         }
 
       ret = fdlist_get2(&tcb->group->tg_fdlist, i, &filep, &fdp);
-#if CONFIG_FS_BACKTRACE > 0
+#ifdef CONFIG_FS_BACKTRACE
       if (ret >= 0)
         {
-          memcpy(backtrace, fdp->f_backtrace, sizeof(backtrace));
+          bt = fdp->f_backtrace;
         }
 #endif
 
@@ -1450,10 +1427,18 @@ static ssize_t proc_groupfd(FAR struct proc_file_s *procfile, int count,
                                    (long)filep->f_pos, path);
       if (linesize < STATUS_LINELEN)
         {
-#if CONFIG_FS_BACKTRACE > 0
-          linesize += backtrace_format(procfile->line + linesize,
-                                       STATUS_LINELEN - linesize,
-                                       backtrace, CONFIG_FS_BACKTRACE);
+#ifdef CONFIG_FS_BACKTRACE
+          FAR void **backtrace;
+          int size;
+
+          backtrace = backtrace_get(bt, &size);
+          if (backtrace != NULL)
+            {
+              linesize += backtrace_format(procfile->line + linesize,
+                                           STATUS_LINELEN - linesize,
+                                           backtrace, size);
+            }
+
 #endif
           procfile->line[linesize - 1] = '\n';
         }
@@ -1807,12 +1792,12 @@ static ssize_t proc_read(FAR struct file *filep, FAR char *buffer,
         ret = proc_loadavg(procfile, tcb, buffer, buflen, filep->f_pos);
         break;
 #endif
-#ifdef CONFIG_SCHED_CRITMONITOR
+#ifdef CONFIG_SCHED_CRITMONITOR_PROCFS
       case PROC_CRITMON: /* Critical section monitor */
         ret = proc_critmon(procfile, tcb, buffer, buflen, filep->f_pos);
         break;
 #endif
-#if CONFIG_MM_BACKTRACE >= 0
+#ifdef CONFIG_MM_RECORD_PID
       case PROC_HEAP: /* Task heap info */
         ret = proc_heap(procfile, tcb, buffer, buflen, filep->f_pos);
         break;
@@ -1915,45 +1900,6 @@ static ssize_t proc_write(FAR struct file *filep, FAR const char *buffer,
     }
 
   return ret;
-}
-
-/****************************************************************************
- * Name: proc_dup
- *
- * Description:
- *   Duplicate open file data in the new file structure.
- *
- ****************************************************************************/
-
-static int proc_dup(FAR const struct file *oldp, FAR struct file *newp)
-{
-  FAR struct proc_file_s *oldfile;
-  FAR struct proc_file_s *newfile;
-
-  finfo("Dup %p->%p\n", oldp, newp);
-
-  /* Recover our private data from the old struct file instance */
-
-  oldfile = (FAR struct proc_file_s *)oldp->f_priv;
-  DEBUGASSERT(oldfile != NULL);
-
-  /* Allocate a new container to hold the task and node selection */
-
-  newfile = fs_heap_malloc(sizeof(struct proc_file_s));
-  if (newfile == NULL)
-    {
-      ferr("ERROR: Failed to allocate file container\n");
-      return -ENOMEM;
-    }
-
-  /* The copy the file information from the old container to the new */
-
-  memcpy(newfile, oldfile, sizeof(struct proc_file_s));
-
-  /* Save the new container in the new file structure */
-
-  newp->f_priv = (FAR void *)newfile;
-  return OK;
 }
 
 /****************************************************************************

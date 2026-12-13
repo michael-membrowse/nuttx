@@ -84,11 +84,6 @@ static int     tcbinfo_close(FAR struct file *filep);
 static ssize_t tcbinfo_read(FAR struct file *filep, FAR char *buffer,
                  size_t buflen);
 
-static int     tcbinfo_dup(FAR const struct file *oldp,
-                 FAR struct file *newp);
-
-static int     tcbinfo_stat(FAR const char *relpath, FAR struct stat *buf);
-
 /****************************************************************************
  * Public Data
  ****************************************************************************/
@@ -103,17 +98,6 @@ const struct procfs_operations g_tcbinfo_operations =
   tcbinfo_open,       /* open */
   tcbinfo_close,      /* close */
   tcbinfo_read,       /* read */
-  NULL,               /* write */
-  NULL,               /* poll */
-
-  tcbinfo_dup,        /* dup */
-
-  NULL,               /* opendir */
-  NULL,               /* closedir */
-  NULL,               /* readdir */
-  NULL,               /* rewinddir */
-
-  tcbinfo_stat        /* stat */
 };
 
 /****************************************************************************
@@ -223,66 +207,5 @@ static ssize_t tcbinfo_read(FAR struct file *filep, FAR char *buffer,
 
   return ret;
 }
-
-/****************************************************************************
- * Name: tcbinfo_dup
- *
- * Description:
- *   Duplicate open file data in the new file structure.
- *
- ****************************************************************************/
-
-static int tcbinfo_dup(FAR const struct file *oldp, FAR struct file *newp)
-{
-  FAR struct tcbinfo_file_s *oldattr;
-  FAR struct tcbinfo_file_s *newattr;
-
-  finfo("Dup %p->%p\n", oldp, newp);
-
-  /* Recover our private data from the old struct file instance */
-
-  oldattr = (FAR struct tcbinfo_file_s *)oldp->f_priv;
-  DEBUGASSERT(oldattr);
-
-  /* Allocate a new container to hold the task and attribute selection */
-
-  newattr = (FAR struct tcbinfo_file_s *)
-    fs_heap_malloc(sizeof(struct tcbinfo_file_s));
-
-  if (!newattr)
-    {
-      ferr("ERROR: Failed to allocate file attributes\n");
-      return -ENOMEM;
-    }
-
-  /* The copy the file attributes from the old attributes to the new */
-
-  memcpy(newattr, oldattr, sizeof(struct tcbinfo_file_s));
-
-  /* Save the new attributes in the new file structure */
-
-  newp->f_priv = (FAR void *)newattr;
-  return OK;
-}
-
-/****************************************************************************
- * Name: tcbinfo_stat
- *
- * Description: Return information about a file or directory
- *
- ****************************************************************************/
-
-static int tcbinfo_stat(FAR const char *relpath, FAR struct stat *buf)
-{
-  /* "tcbinfo" is the name for a read-only file */
-
-  memset(buf, 0, sizeof(struct stat));
-  buf->st_mode = S_IFREG | S_IROTH | S_IRGRP | S_IRUSR;
-  return OK;
-}
-
-/****************************************************************************
- * Public Functions
- ****************************************************************************/
 
 #endif /* CONFIG_ARCH_HAVE_TCBINFO && !CONFIG_FS_PROCFS_EXCLUDE_TCBINFO */

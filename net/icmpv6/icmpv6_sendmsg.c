@@ -348,6 +348,15 @@ ssize_t icmpv6_sendmsg(FAR struct socket *psock,
       goto errout;
     }
 
+  /* Make sure the device carrier is up before sending */
+
+  if (IFF_IS_RUNNING(dev->d_flags) == 0)
+    {
+      nwarn("WARNING: device is not RUNNING\n");
+      ret = -EHOSTUNREACH;
+      goto errout;
+    }
+
 #ifndef CONFIG_NET_IPFRAG
   /* Sanity check if the request len is greater than the net payload len */
 
@@ -375,16 +384,16 @@ ssize_t icmpv6_sendmsg(FAR struct socket *psock,
       iob_free_queue(&conn->readahead);
     }
 
-#ifdef CONFIG_NET_ICMPv6_NEIGHBOR
+#ifdef CONFIG_NET_NEIGHBOR_SEND
   /* Make sure that the IP address mapping is in the Neighbor Table */
 
-  ret = icmpv6_neighbor(dev, inaddr->sin6_addr.s6_addr16);
+  ret = neighbor_send(dev, inaddr->sin6_addr.s6_addr16);
   if (ret < 0)
     {
       nerr("ERROR: Not reachable\n");
       goto errout;
     }
-#endif /* CONFIG_NET_ICMPv6_NEIGHBOR */
+#endif /* CONFIG_NET_NEIGHBOR_SEND */
 
   /* Initialize the state structure */
 
@@ -419,7 +428,7 @@ ssize_t icmpv6_sendmsg(FAR struct socket *psock,
 
       /* Notify the device driver of the availability of TX data */
 
-      netdev_txnotify_dev(dev, ICMPv6_POLL);
+      netdev_txnotify(dev, ICMPv6_POLL);
 
       /* Wait for either the send to complete or for timeout to occur.
        * conn_dev_sem_timedwait will also terminate if a signal is received.

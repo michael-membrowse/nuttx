@@ -32,6 +32,7 @@
 #include <assert.h>
 #include <nuttx/debug.h>
 #include <errno.h>
+#include <inttypes.h>
 
 #include <sys/param.h>
 
@@ -74,8 +75,6 @@ static ssize_t mmcsd_read_type(FAR struct file *filep, FAR char *buffer,
                               size_t buflen, FAR struct mmcsd_state_s *priv);
 static ssize_t mmcsd_read(FAR struct file *filep, FAR char *buffer,
                           size_t buflen);
-static int     mmcsd_dup(FAR const struct file *oldp,
-                         FAR struct file *newp);
 
 static int     mmcsd_opendir(FAR const char *relpath,
                              FAR struct fs_dirent_s **dir);
@@ -116,8 +115,6 @@ static const struct procfs_operations g_mmcsd_operations =
   NULL,             /* write */
   NULL,             /* poll */
 
-  mmcsd_dup,        /* dup */
-
   mmcsd_opendir,    /* opendir */
   mmcsd_closedir,   /* closedir */
   mmcsd_readdir,    /* readdir */
@@ -126,11 +123,11 @@ static const struct procfs_operations g_mmcsd_operations =
   mmcsd_stat        /* stat */
 };
 
-static const struct procfs_entry_s g_mmcsd_procfs1 =
+static struct procfs_entry_s g_mmcsd_procfs1 =
 {
   "mmcsd", &g_mmcsd_operations, PROCFS_DIR_TYPE
 };
-static const struct procfs_entry_s g_mmcsd_procfs2 =
+static struct procfs_entry_s g_mmcsd_procfs2 =
 {
   "mmcsd/**", &g_mmcsd_operations, PROCFS_UNKOWN_TYPE
 };
@@ -246,7 +243,8 @@ static ssize_t mmcsd_read_cid(FAR struct file *filep, FAR char *buffer,
 
   offset = filep->f_pos;
 
-  linesize = snprintf(mmcsdfile->line, MMCSD_LINELEN, "%08lx%08lx%08lx%08lx",
+  linesize = snprintf(mmcsdfile->line, MMCSD_LINELEN,
+                      "%08" PRIx32 "%08" PRIx32 "%08" PRIx32 "%08" PRIx32,
                       priv->cid[0], priv->cid[1],
                       priv->cid[2], priv->cid[3]);
   totalsize = procfs_memcpy(mmcsdfile->line, linesize, buffer,
@@ -275,8 +273,10 @@ static ssize_t mmcsd_read_csd(FAR struct file *filep, FAR char *buffer,
 
   offset = filep->f_pos;
 
-  linesize = snprintf(mmcsdfile->line, MMCSD_LINELEN, "%08lx%08lx%08lx%08lx",
-                     priv->csd[0], priv->csd[1], priv->csd[2], priv->csd[3]);
+  linesize = snprintf(mmcsdfile->line, MMCSD_LINELEN,
+                      "%08" PRIx32 "%08" PRIx32 "%08" PRIx32 "%08" PRIx32,
+                      priv->csd[0], priv->csd[1],
+                      priv->csd[2], priv->csd[3]);
   totalsize = procfs_memcpy(mmcsdfile->line, linesize, buffer,
                            buflen, &offset);
   filep->f_pos += totalsize;
@@ -353,43 +353,6 @@ static ssize_t mmcsd_read(FAR struct file *filep, FAR char *buffer,
   close_blockdriver(inode);
 
   return ret;
-}
-
-/****************************************************************************
- * Name: mmcsd_dup
- *
- * Description:
- *   Duplicate open file data in the new file structure.
- *
- ****************************************************************************/
-
-static int mmcsd_dup(FAR const struct file *oldp, FAR struct file *newp)
-{
-  FAR struct mmcsd_file_s *oldattr;
-  FAR struct mmcsd_file_s *newattr;
-
-  /* Recover our private data from the old struct file instance */
-
-  oldattr = oldp->f_priv;
-  DEBUGASSERT(oldattr);
-
-  /* Allocate a new container to hold the task and attribute selection */
-
-  newattr = kmm_malloc(sizeof(struct mmcsd_file_s));
-  if (newattr == NULL)
-    {
-      ferr("ERROR: Failed to allocate file attributes\n");
-      return -ENOMEM;
-    }
-
-  /* The copy the file attributes from the old attributes to the new */
-
-  memcpy(newattr, oldattr, sizeof(struct mmcsd_file_s));
-
-  /* Save the new attributes in the new file structure */
-
-  newp->f_priv = newattr;
-  return OK;
 }
 
 /****************************************************************************
@@ -538,6 +501,7 @@ static int mmcsd_stat(FAR const char *relpath, FAR struct stat *buf)
 void mmcsd_initialize_procfs(void)
 {
   int ret;
+
   ret = procfs_register(&g_mmcsd_procfs1);
   if (ret == OK)
     {

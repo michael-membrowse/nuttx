@@ -64,6 +64,7 @@
                                : GIC_DIST_BASE)
 
 #define IGROUPR_VAL  0xFFFFFFFFU
+#define INTBITS_ALL  GENMASK(GIC_NUM_INTR_PER_REG - 1, 0)
 
 /* SGI group assignment bitmask:
  *   IGROUPR_SGI_SECURE_VAL bit=1 -> G1NS (non-secure)
@@ -83,7 +84,7 @@
 
 /* Redistributor base addresses for each core */
 
-static unsigned long g_gic_rdists[CONFIG_SMP_NCPUS];
+static unsigned long g_gic_rdists[CPU_SETSIZE];
 static volatile spinlock_t g_gic_lock = SP_UNLOCKED;
 
 /***************************************************************************
@@ -456,7 +457,7 @@ static void gicv3_cpuif_init(void)
 
   /* Disable all SGI and PPI interrupts */
 
-  putreg32(BIT64_MASK(GIC_NUM_INTR_PER_REG), ICENABLER(base, 0));
+  putreg32(INTBITS_ALL, ICENABLER(base, 0));
 
   /* Any sgi/ppi intid ie. 0-31 will select GICR_CTRL */
 
@@ -464,8 +465,8 @@ static void gicv3_cpuif_init(void)
 
   /* Clear pending and active SGI and PPI interrupts at GIC */
 
-  putreg32(BIT64_MASK(GIC_NUM_INTR_PER_REG), ICPENDR(base, 0));
-  putreg32(BIT64_MASK(GIC_NUM_INTR_PER_REG), ICACTIVER(base, 0));
+  putreg32(INTBITS_ALL, ICPENDR(base, 0));
+  putreg32(INTBITS_ALL, ICACTIVER(base, 0));
 
   /* Configure all SGIs/PPIs as G1S or G1NS depending on NuttX is run in
    * EL1S or EL1NS respectively. All interrupts will be delivered as irq.
@@ -604,7 +605,7 @@ static void gicv3_dist_init(void)
 
       /* Disable interrupt */
 
-      putreg32(BIT64_MASK(GIC_NUM_INTR_PER_REG), ICENABLER(base, idx));
+      putreg32(INTBITS_ALL, ICENABLER(base, idx));
 
       /* Wait for rwp on GICD */
 
@@ -612,8 +613,8 @@ static void gicv3_dist_init(void)
 
       /* Clear pending and active SPIs */
 
-      putreg32(BIT64_MASK(GIC_NUM_INTR_PER_REG), ICPENDR(base, idx));
-      putreg32(BIT64_MASK(GIC_NUM_INTR_PER_REG), ICACTIVER(base, idx));
+      putreg32(INTBITS_ALL, ICPENDR(base, idx));
+      putreg32(INTBITS_ALL, ICACTIVER(base, idx));
 
       /* Configure groups to default values */
 
@@ -704,7 +705,7 @@ static void gicv3_dist_init(void)
   /* Attach SGI interrupt handlers. This attaches the handler to all CPUs. */
 
   DEBUGVERIFY(irq_attach(GIC_SMP_SCHED, arm64_smp_sched_handler, NULL));
-  DEBUGVERIFY(irq_attach(GIC_SMP_CALL, nxsched_smp_call_handler, NULL));
+  DEBUGVERIFY(irq_attach(GIC_CPU_CALL, nxsched_cpu_call_handler, NULL));
 #endif
 }
 
@@ -750,13 +751,19 @@ void up_secure_irq(int irq, bool secure)
 #if defined(CONFIG_ARCH_TRUSTZONE_SECURE)
   /* In dual security state, IGROUPMODR selects between:
    *   secure:     IGROUPR=0, IGROUPMODR=1 -> Group 1 Secure (IRQ)
-   *   non-secure: IGROUPR=1, IGROUPMODR=1 -> Group 1 Non-secure
-   * Keep IGROUPMODR=1 for both cases so secure interrupts are
-   * delivered as IRQ (Group 1 Secure) rather than FIQ (Group 0).
+   *   non-secure: IGROUPR=1, IGROUPMODR=0 -> Group 1 Non-secure
    */
 
   val = getreg32(IGROUPMODR(base, idx));
-  val |= mask;
+  if (secure)
+    {
+      val |= mask;
+    }
+  else
+    {
+      val &= ~mask;
+    }
+
   putreg32(val, IGROUPMODR(base, idx));
 #endif
 }
@@ -1068,7 +1075,7 @@ static void arm64_gic_init(void)
   up_enable_irq(GIC_SMP_SCHED);
 #endif
 #ifndef CONFIG_UP
-  up_enable_irq(GIC_SMP_CALL);
+  up_enable_irq(GIC_CPU_CALL);
 #endif
 }
 

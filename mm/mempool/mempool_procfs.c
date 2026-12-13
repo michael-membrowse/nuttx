@@ -64,9 +64,6 @@ struct mempool_file_s
 static int     mempool_open(FAR struct file *filep, FAR const char *relpath,
                             int oflags, mode_t mode);
 static int     mempool_close(FAR struct file *filep);
-static int     mempool_dup(FAR const struct file *oldp,
-                           FAR struct file *newp);
-static int     mempool_stat(FAR const char *relpath, FAR struct stat *buf);
 static ssize_t mempool_read(FAR struct file *filep, FAR char *buffer,
                             size_t buflen);
 
@@ -79,14 +76,6 @@ const struct procfs_operations g_mempool_operations =
   mempool_open,   /* open */
   mempool_close,  /* close */
   mempool_read,   /* read */
-  NULL,           /* write */
-  NULL,           /* poll */
-  mempool_dup,    /* dup */
-  NULL,           /* opendir */
-  NULL,           /* closedir */
-  NULL,           /* readdir */
-  NULL,           /* rewinddir */
-  mempool_stat    /* stat */
 };
 
 static FAR struct mempool_procfs_entry_s *g_mempool_procfs = NULL;
@@ -163,8 +152,8 @@ static ssize_t mempool_read(FAR struct file *filep, FAR char *buffer,
 
           mempool_info(pool, &minfo);
           linesize   = procfs_snprintf(procfile->line, MEMPOOLINFO_LINELEN,
-                                       "%12s:%11lu%9lu%9lu%9lu%9lu%9lu%9lu"
-                                       "\n", entry->name, minfo.arena,
+                                       "%12.12s:%11lu%9lu%9lu%9lu%9lu%9lu"
+                                       "%9lu\n", entry->name, minfo.arena,
                                        minfo.sizeblks, minfo.aordblks,
                                        minfo.ordblks, minfo.iordblks,
                                        minfo.nwaiter, minfo.maxalloc);
@@ -176,45 +165,6 @@ static ssize_t mempool_read(FAR struct file *filep, FAR char *buffer,
 
   filep->f_pos += (off_t)totalsize;
   return totalsize;
-}
-
-/****************************************************************************
- * Name: mempool_dup
- *
- * Description:
- *   Duplicate open file data in the new file structure.
- *
- ****************************************************************************/
-
-static int mempool_dup(FAR const struct file *oldp, FAR struct file *newp)
-{
-  FAR struct mempool_file_s *oldattr;
-  FAR struct mempool_file_s *newattr;
-
-  oldattr = oldp->f_priv;
-  newattr = kmm_malloc(sizeof(struct mempool_file_s));
-  if (newattr == NULL)
-    {
-      return -ENOMEM;
-    }
-
-  memcpy(newattr, oldattr, sizeof(struct mempool_file_s));
-  newp->f_priv = newattr;
-  return 0;
-}
-
-/****************************************************************************
- * Name: mempool_stat
- *
- * Description: Return information about a file or directory
- *
- ****************************************************************************/
-
-static int mempool_stat(FAR const char *relpath, FAR struct stat *buf)
-{
-  memset(buf, 0, sizeof(struct stat));
-  buf->st_mode = S_IFREG | S_IROTH | S_IRGRP | S_IRUSR;
-  return 0;
 }
 
 /****************************************************************************

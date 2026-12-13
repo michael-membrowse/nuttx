@@ -81,7 +81,7 @@ extern "C"
  * such value for each processor that can receive an interrupt.
  */
 
-extern volatile xcpt_reg_t *g_current_regs[CONFIG_SMP_NCPUS];
+extern volatile xcpt_reg_t *g_current_regs[CPU_SETSIZE];
 
 /****************************************************************************
  * Public Function Prototypes
@@ -108,10 +108,8 @@ int up_cpu_index(void) noinstrument_function;
  * leave_critical section(), are probably what you really want.
  */
 
-irqstate_t up_irq_flags(void);
 irqstate_t up_irq_save(void);
 void up_irq_restore(irqstate_t flags);
-void up_irq_enable(void);
 
 /****************************************************************************
  * Inline functions

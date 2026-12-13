@@ -65,8 +65,14 @@ if(CONFIG_ARCH_HAVE_DEBUG)
   list(APPEND SRCS arm64_hwdebug.c)
 endif()
 
-if(CONFIG_ARCH_HAVE_EL3)
+if(CONFIG_ARM64_PSCI
+   OR CONFIG_ARCH_TRUSTZONE_NONSECURE
+   OR CONFIG_ARCH_TRUSTZONE_SECURE)
   list(APPEND SRCS arm64_smccc.S)
+endif()
+
+if(CONFIG_ARCH_HAVE_BOOT_ENTRY)
+  list(APPEND SRCS arm64_boot_image.S)
 endif()
 
 if(CONFIG_ARCH_HAVE_MMU)
@@ -105,7 +111,7 @@ if(NOT CONFIG_UP)
 endif()
 
 if(NOT CONFIG_UP)
-  list(APPEND SRCS arm64_smpcall.c)
+  list(APPEND SRCS arm64_cpucall.c)
 endif()
 
 if(CONFIG_BUILD_KERNEL OR CONFIG_BUILD_PROTECTED)
@@ -150,9 +156,13 @@ if(CONFIG_ARM64_SEMIHOSTING_HOSTFS)
   list(APPEND SRCS arm64_hostfs.c)
 endif()
 
+if(CONFIG_PERF_EVENTS)
+  list(APPEND SRCS arm64_pmuv3.c)
+endif()
+
 target_sources(arch PRIVATE ${SRCS})
 
-if(NOT CONFIG_BUILD_FLAT AND CONFIG_ARCH_HAVE_PERF_EVENTS_USER_ACCESS)
+if(NOT CONFIG_BUILD_FLAT AND CONFIG_ARCH_PERF_EVENTS_USER_ACCESS)
   target_sources(arch_interface PRIVATE arm64_perf.c)
   target_include_directories(arch_interface PRIVATE ${NUTTX_CHIP_ABS_DIR})
 endif()

@@ -113,18 +113,18 @@
  ****************************************************************************/
 
 extern uint32_t g_cpu0_idlestack[SMP_STACK_WORDS];
-#if CONFIG_SMP_NCPUS > 1
+#if CPU_SETSIZE > 1
 extern uint32_t g_cpu1_idlestack[SMP_STACK_WORDS];
-#if CONFIG_SMP_NCPUS > 2
+#if CPU_SETSIZE > 2
 extern uint32_t g_cpu2_idlestack[SMP_STACK_WORDS];
-#if CONFIG_SMP_NCPUS > 3
+#if CPU_SETSIZE > 3
 extern uint32_t g_cpu3_idlestack[SMP_STACK_WORDS];
-#if CONFIG_SMP_NCPUS > 4
-#  error This logic needs to extended for CONFIG_SMP_NCPUS > 4
-#endif /* CONFIG_SMP_NCPUS > 4 */
-#endif /* CONFIG_SMP_NCPUS > 3 */
-#endif /* CONFIG_SMP_NCPUS > 2 */
-#endif /* CONFIG_SMP_NCPUS > 1 */
+#if CPU_SETSIZE > 4
+#  error This logic needs to extended for CPU_SETSIZE > 4
+#endif /* CPU_SETSIZE > 4 */
+#endif /* CPU_SETSIZE > 3 */
+#endif /* CPU_SETSIZE > 2 */
+#endif /* CPU_SETSIZE > 1 */
 #endif
 
 #if defined(__cplusplus)
@@ -412,15 +412,15 @@ void gpio_irqdisable(int irq);
 #endif
 
 /****************************************************************************
- * Name: s698pm_smp_call_handler
+ * Name: s698pm_cpu_call_handler
  *
  * Description:
- *   This is the handler for SMP_CALL.
+ *   This is the handler for CPU_CALL.
  *
  ****************************************************************************/
 
 #ifdef CONFIG_SMP
-int s698pm_smp_call_handler(int irq, void *c, void *arg);
+int s698pm_cpu_call_handler(int irq, void *c, void *arg);
 #endif
 
 #if defined(__cplusplus)

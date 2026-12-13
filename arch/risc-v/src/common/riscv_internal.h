@@ -45,6 +45,10 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
+/* Number of external interrupt sources */
+
+#define RISCV_NR_EXT_IRQS (NR_IRQS - RISCV_IRQ_EXT)
+
 #if defined(CONFIG_ARCH_QPFPU)
 #  define FLOAD     __STR(flq)
 #  define FSTORE    __STR(fsq)
@@ -284,6 +288,56 @@ static inline void riscv_restorecontext(struct tcb_s *tcb)
 #endif
 }
 
+#ifdef CONFIG_ARCH_RV_ISA_V_AUTOVEC
+/* The compiler may generate vector code, also in interrupt and exception
+ * handlers.  Save the vector registers of the interrupted task before the
+ * handler runs and restore them if the handler has used the vector unit.
+ */
+
+static inline void riscv_vpu_irq_enter(struct tcb_s *tcb, uintreg_t *regs)
+{
+  if ((regs[REG_INT_CTX] & MSTATUS_VS) == MSTATUS_VS_DIRTY)
+    {
+      uintreg_t *vregs = riscv_vpuregs(tcb);
+
+      riscv_savevpu(regs, vregs);
+
+      /* riscv_savevpu() changes vl and vtype, which also resets vstart.
+       * Give them back to the interrupted code, it may be in the middle of
+       * a vector loop.
+       */
+
+      __asm__ __volatile__(".option push\n"
+                           ".option arch, +v\n"
+                           "vsetvl x0, %0, %1\n"
+                           ".option pop\n"
+                           :
+                           : "r"(vregs[REG_VL_NDX]),
+                             "r"(vregs[REG_VTYPE_NDX]));
+      WRITE_CSR(CSR_VSTART, vregs[REG_VSTART_NDX]);
+
+      /* riscv_savevpu() marks the saved status clean.  Do the same for the
+       * live status, then a dirty status after the handler means that the
+       * handler has changed the vector registers.
+       */
+
+      CLEAR_CSR(CSR_STATUS, MSTATUS_VS);
+      SET_CSR(CSR_STATUS, MSTATUS_VS_CLEAN);
+    }
+}
+
+static inline void riscv_vpu_irq_leave(struct tcb_s *tcb, uintreg_t *regs)
+{
+  if ((READ_CSR(CSR_STATUS) & MSTATUS_VS) == MSTATUS_VS_DIRTY)
+    {
+      riscv_restorevpu(regs, riscv_vpuregs(tcb));
+    }
+}
+#else
+#  define riscv_vpu_irq_enter(tcb, regs)
+#  define riscv_vpu_irq_leave(tcb, regs)
+#endif
+
 #ifdef CONFIG_ARCH_RISCV_INTXCPT_EXTENSIONS
 void riscv_initial_extctx_state(struct tcb_s *tcb);
 #endif
@@ -364,7 +418,7 @@ void riscv_color_intstack(void);
 
 #ifdef CONFIG_SMP
 void riscv_cpu_boot(int cpu);
-int riscv_smp_call_handler(int irq, void *c, void *arg);
+int riscv_cpu_call_handler(int irq, void *c, void *arg);
 void riscv_timer_secondary_init(void);
 #endif
 

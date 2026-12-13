@@ -49,7 +49,7 @@ if(NOT CONFIG_ARCH_IDLE_CUSTOM)
 endif()
 
 if(CONFIG_SMP)
-  list(APPEND SRCS riscv_smpcall.c riscv_cpustart.c)
+  list(APPEND SRCS riscv_cpucall.c riscv_cpustart.c)
 endif()
 
 if(CONFIG_ARCH_HAVE_MULTICPU)
@@ -104,12 +104,24 @@ if(CONFIG_ARCH_RV_ISA_V)
   list(APPEND SRCS riscv_vpu.S)
 endif()
 
+if(CONFIG_ARCH_RV_HAVE_PLIC)
+  list(APPEND SRCS riscv_plic.c)
+endif()
+
 if(CONFIG_ARCH_RV_HAVE_APLIC)
   list(APPEND SRCS riscv_aplic.c)
 endif()
 
+if(CONFIG_ARCH_RV_HAVE_PLIC OR CONFIG_ARCH_RV_HAVE_APLIC)
+  list(APPEND SRCS riscv_irq_dispatch.c)
+endif()
+
 if(CONFIG_ARCH_RV_HAVE_IMSIC)
   list(APPEND SRCS riscv_imsic.c)
+endif()
+
+if(CONFIG_ARCH_RV_IMSIC_PCI)
+  list(APPEND SRCS riscv_imsic_pci.c)
 endif()
 
 if(CONFIG_RISCV_SEMIHOSTING_HOSTFS)
@@ -136,6 +148,10 @@ endif()
 
 if(CONFIG_RISCV_PERCPU_SCRATCH)
   list(APPEND SRCS riscv_percpu.c)
+endif()
+
+if(CONFIG_RISCV_CACHE_ZICBOM)
+  list(APPEND SRCS riscv_cache.c)
 endif()
 
 if(CONFIG_ARCH_USE_S_MODE)

@@ -506,6 +506,9 @@ belonging to a unified interface:
 
   Renames a file or a directory
 
+  This method is optional. If a file system leaves it ``NULL``, ``rename()``
+  fails with ``EPERM`` after the VFS checks the two paths.
+
   :param FAR struct inode * mountpt: Mount point inode of the file system.
   :param FAR const char * oldrelpath: Existing path of the file or directory.
   :param FAR const char * newrelpath: New path of the file or directory.
@@ -616,7 +619,7 @@ they require:
    littlefs.
 2. They require MTD drivers. They include romfs, spiffs, littlefs, xipfs.
 3. They require neither block nor MTD drivers. They include nxffs, tmpfs, nfs
-   binfs, procfs, userfs, hostfs, cromfs, unionfs, rpmsgfs, and zipfs.
+   binfs, procfs, userfs, hostfs, cromfs, unionfs, rpmsgfs, fuse, and zipfs.
 
 The requirements are specified by declaring the filesystem in the proper
 array in ``fs/mount/fs_mount.c``.
@@ -629,6 +632,7 @@ array in ``fs/mount/fs_mount.c``.
   chroot.rst
   cromfs.rst
   fat.rst
+  fuse.rst
   hostfs.rst
   littlefs.rst
   mmap.rst
@@ -658,5 +662,7 @@ array in ``fs/mount/fs_mount.c``.
 .. toctree::
    :maxdepth: 1
 
+   current_directory.rst
    file_descriptors.rst
    file_permission.rst
+   heap.rst

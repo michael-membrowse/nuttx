@@ -59,6 +59,7 @@
 
 #include "netdev/netdev.h"
 #include "netlink/netlink.h"
+#include "inet/inet.h"
 #include "arp/arp.h"
 
 #ifdef CONFIG_NET_ARP
@@ -89,13 +90,6 @@ struct arp_table_info_s
 /* The table of known address mappings */
 
 static struct arp_entry_s g_arptable[CONFIG_NET_ARPTAB_SIZE];
-
-static const struct ether_addr g_zero_ethaddr =
-{
-  {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-  }
-};
 
 /****************************************************************************
  * Private Functions
@@ -410,22 +404,12 @@ int arp_update(FAR struct net_driver_s *dev, in_addr_t ipaddr,
 #ifdef CONFIG_NET_ARP_SEND_QUEUE
   if (!IOB_QEMPTY(&dev->d_arpout))
     {
-      /* in Rx context, we need to backup the dev iob and related members,
-       * as some dirvers netdev_txnotify_dev() execute transmit in sync mode
-       * which will modify iob and other members.
-       * we need to restore the dev iob and related members after
-       * netdev_txnotify_dev() return because iob will be used in left
-       * bottom Rx process.
+      /* Only mark the poll type so that the pending packets will be sent
+       * after RX processing is complete, avoiding synchronous TX in the
+       * middle of RX which would interrupt the receive flow.
        */
 
-      uint16_t len = dev->d_len;
-      FAR struct iob_s *iob = dev->d_iob;
-
-      dev->d_iob = NULL;
-      dev->d_buf = NULL;
-      netdev_txnotify_dev(dev, ARP_POLL);
-      netdev_iob_replace(dev, iob);
-      dev->d_len = len;
+      netdev_txnotify_defer(dev, ARP_POLL, true);
     }
 #endif
 

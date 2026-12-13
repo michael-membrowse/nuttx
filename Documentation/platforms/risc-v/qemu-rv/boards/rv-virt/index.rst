@@ -99,7 +99,7 @@ And, for 64-bit configurations::
     $ qemu-system-riscv64 -semihosting -M virt,aclint=on -cpu rv64 -smp <cpu number> -bios none -kernel nuttx -nographic
 
 ``-smp`` option can be only used in smp build, and the ``cpu number`` needs
-to be set to the same value as ``CONFIG_SMP_NCPUS`` in the build config file.
+to be set to the same value as ``CONFIG_NCPUS`` in the build config file.
 
 If testing with S-mode build, remove the ``-bios none`` option. S-mode build
 requires SBI to function properly.
@@ -127,6 +127,21 @@ citest64
 --------
 
 Identical to the `citest`_ configuration, but for 64-bit RISC-V.
+
+citest_knsh64
+-------------
+
+NTFC configuration for the 64-bit RISC-V kernel build
+(``CONFIG_BUILD_KERNEL``).  It is based on `knsh64`_.  This is an S-mode
+build, so do not pass ``-bios none``.
+
+To run it with QEMU, use the following command::
+
+    $ qemu-system-riscv64 -semihosting -M virt -cpu rv64 \
+      -smp 1 -kernel nuttx -nographic
+
+To run the CI tests of this configuration locally, see
+:doc:`NTFC </testing/ntfc>`.
 
 fb
 --

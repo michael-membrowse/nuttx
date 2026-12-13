@@ -33,18 +33,14 @@ endif()
 
 if(CONFIG_SCHED_IRQMONITOR)
   list(APPEND SRCS irq_foreach.c)
-  if(CONFIG_FS_PROCFS)
-    list(APPEND SRCS irq_procfs.c)
-  endif()
+endif()
+
+if(CONFIG_SCHED_IRQMONITOR_PROCFS)
+  list(APPEND SRCS irq_procfs.c)
 endif()
 
 if(CONFIG_IRQCHAIN)
   list(APPEND SRCS irq_chain.c)
-endif()
-
-if(CONFIG_IRQ_WORK_SECTION)
-  target_compile_definitions(
-    sched PRIVATE -DIRQ_WORK_SECTION="${CONFIG_IRQ_WORK_SECTION}")
 endif()
 
 target_sources(sched PRIVATE ${SRCS})

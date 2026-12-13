@@ -79,8 +79,11 @@ struct file_lock_sync_s
  * Private Data
  ****************************************************************************/
 
-static struct hsearch_data g_file_lock_table;
-static mutex_t g_protect_lock = NXMUTEX_INITIALIZER;
+static DEFINE_PER_CPU_BSS_BMP(struct hsearch_data, g_file_lock_table);
+static DEFINE_PER_CPU_BMP(mutex_t, g_protect_lock) = NXMUTEX_INITIALIZER;
+
+#define g_file_lock_table this_cpu_var_bmp(g_file_lock_table)
+#define g_protect_lock    this_cpu_var_bmp(g_protect_lock)
 
 /****************************************************************************
  * Private Functions
@@ -650,6 +653,7 @@ int file_getlk(FAR struct file *filep, FAR struct flock *flock)
 {
   FAR struct file_lock_bucket_s *bucket;
   FAR struct file_lock_s *file_lock;
+  struct flock request;
   FAR char *path;
   int ret;
 
@@ -679,7 +683,11 @@ int file_getlk(FAR struct file *filep, FAR struct flock *flock)
   bucket = file_lock_find_bucket(path);
   if (bucket != NULL)
     {
-      file_lock = file_lock_is_conflict(bucket, flock, filep);
+      /* The l_pid of the request is ignored: the caller owns it */
+
+      request = *flock;
+      request.l_pid = gettid();
+      file_lock = file_lock_is_conflict(bucket, &request, filep);
       if (file_lock != NULL)
         {
           memcpy(flock, &file_lock->fl_lock, sizeof(*flock));

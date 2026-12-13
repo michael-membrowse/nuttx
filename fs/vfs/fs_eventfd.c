@@ -106,20 +106,20 @@ static const struct file_operations g_eventfd_fops =
   eventfd_do_write, /* write */
   NULL,             /* seek */
   NULL,             /* ioctl */
-  NULL,             /* mmap */
   NULL,             /* truncate */
 #ifdef CONFIG_EVENT_FD_POLL
   eventfd_do_poll   /* poll */
 #endif
 };
 
-static struct inode g_eventfd_inode =
+static DEFINE_PER_CPU_BMP(struct inode, g_eventfd_inode) =
 {
   .i_crefs = 1,
   .i_flags = FSNODEFLAG_TYPE_DRIVER,
   .u.i_ops = &g_eventfd_fops,
   .i_mode  = 0666
 };
+#define g_eventfd_inode this_cpu_var_bmp(g_eventfd_inode)
 
 /****************************************************************************
  * Private Functions

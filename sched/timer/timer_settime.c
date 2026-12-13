@@ -122,7 +122,7 @@ static int timer_cpu_start(FAR struct posix_timer_s *timer, clock_t ticks)
 
   if ((timer->pt_clock & CLOCK_MASK) == CLOCK_PROCESS_CPUTIME_ID)
     {
-      delay = div_round_up(delay, CONFIG_SMP_NCPUS);
+      delay = div_round_up(delay, CPU_SETSIZE);
     }
 #endif
 
@@ -164,6 +164,27 @@ static int timer_cpu_settime(FAR struct posix_timer_s *timer, int flags,
   return timer_cpu_start(timer, clock_time2ticks_floor(&ts));
 }
 #endif /* CONFIG_SCHED_CRITMONITOR_MAXTIME_THREAD >= 0 */
+
+/****************************************************************************
+ * Name: timer_delay_validate
+ *
+ * Description:
+ *   Validate that a delay fits the watchdog.
+ *
+ * Input Parameters:
+ *   ts - Pointer to the timespec to validate.
+ *
+ * Returned Value:
+ *   true if the delay is valid, false otherwise.
+ *
+ ****************************************************************************/
+
+static inline_function bool
+timer_delay_validate(FAR const struct timespec *ts)
+{
+  DEBUGASSERT(ts);
+  return ts->tv_sec < TICK2SEC(WDOG_MAX_DELAY);
+}
 
 /****************************************************************************
  * Name: timer_signotify
@@ -437,17 +458,17 @@ int timer_settime(timer_t timerid, int flags,
 {
   FAR struct posix_timer_s *timer = timer_gethandle(timerid);
   clock_t delay;
-  int ret = OK;
+  int ret = -EINVAL;
 
   /* Some sanity checks */
 
-  if (!timer || !value)
+  if (timer != NULL && value != NULL &&
+      clock_timespec_validate(&value->it_interval) &&
+      clock_timespec_validate(&value->it_value) &&
+      timer_delay_validate(&value->it_interval))
     {
-      set_errno(EINVAL);
-      ret = -EINVAL;
-    }
-  else
-    {
+      ret = OK;
+
       if (ovalue)
         {
 #if CONFIG_SCHED_CRITMONITOR_MAXTIME_THREAD >= 0
@@ -477,25 +498,24 @@ int timer_settime(timer_t timerid, int flags,
 
       nxsig_cancel_notification(&timer->pt_work);
 
+      /* Set the reload value, also when the timer is disarmed */
+
+      if (value->it_interval.tv_sec > 0 || value->it_interval.tv_nsec > 0)
+        {
+          delay = clock_time2ticks(&value->it_interval);
+          timer->pt_delay = delay;
+        }
+      else
+        {
+          timer->pt_delay = 0u;
+        }
+
       /* If the it_value member of value is zero, the timer will not be
        * re-armed
        */
 
       if (value->it_value.tv_sec > 0 || value->it_value.tv_nsec > 0)
         {
-          /* Setup up any repetitive timer */
-
-          if (value->it_interval.tv_sec > 0 ||
-              value->it_interval.tv_nsec > 0)
-            {
-              delay = clock_time2ticks(&value->it_interval);
-              timer->pt_delay = delay;
-            }
-          else
-            {
-              timer->pt_delay = 0u;
-            }
-
 #if CONFIG_SCHED_CRITMONITOR_MAXTIME_THREAD >= 0
           if (timer_is_cputime(timer))
             {
@@ -511,6 +531,8 @@ int timer_settime(timer_t timerid, int flags,
                   /* Calculate a delay corresponding to the
                    * absolute time in 'value'.
                    */
+
+                  /* Note the timespec->tick conversion here may overflow. */
 
                   clock_abstime2ticks(timer->pt_clock, &value->it_value,
                                       &delay);
@@ -530,8 +552,8 @@ int timer_settime(timer_t timerid, int flags,
 
               /* Then start the watchdog */
 
-              ret = wd_start_abstick(&timer->pt_wdog, timer->pt_expected,
-                                    timer_timeout, (wdparm_t)timer);
+              ret = wd_start(&timer->pt_wdog, delay, timer_timeout,
+                             (wdparm_t)timer);
             }
         }
     }

@@ -32,9 +32,7 @@ endif()
 
 if(CONFIG_DRIVERS_NOTERAM)
   if(NOT "${CONFIG_DRIVERS_NOTERAM_SECTION}" STREQUAL "")
-    target_compile_definitions(
-      drivers
-      PRIVATE -DDRIVERS_NOTERAM_SECTION="${CONFIG_DRIVERS_NOTERAM_SECTION}")
+    target_compile_definitions(drivers PRIVATE -DDRIVERS_NOTERAM_SECTION)
   endif()
 
   list(APPEND SRCS noteram_driver.c)
@@ -50,6 +48,10 @@ endif()
 
 if(CONFIG_DRIVERS_NOTESNAP)
   list(APPEND SRCS notesnap_driver.c)
+endif()
+
+if(CONFIG_DRIVERS_NOTEITM)
+  list(APPEND SRCS noteitm_driver.c)
 endif()
 
 if(CONFIG_DRIVERS_NOTERPMSG_SERVER)

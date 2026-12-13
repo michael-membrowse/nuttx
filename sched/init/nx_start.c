@@ -35,6 +35,7 @@
 #include <nuttx/board.h>
 #include <nuttx/compiler.h>
 #include <nuttx/sched.h>
+#include <nuttx/spinlock.h>
 #include <nuttx/fs/fs.h>
 #include <nuttx/net/net.h>
 #include <nuttx/mm/iob.h>
@@ -48,9 +49,15 @@
 #include <nuttx/drivers/drivers.h>
 #include <nuttx/init.h>
 #include <nuttx/lib/math32.h>
+#include <sys/boardctl.h>
+
+#ifdef CONFIG_PERF_EVENTS
+#  include <nuttx/perf.h>
+#endif
 
 #include "task/task.h"
 #include "sched/sched.h"
+#include "perf/perf.h"
 #include "wqueue/wqueue.h"
 #include "signal/signal.h"
 #include "semaphore/semaphore.h"
@@ -73,7 +80,7 @@
 
 /* This set of all CPUs */
 
-#define SCHED_ALL_CPUS           ((1 << CONFIG_SMP_NCPUS) - 1)
+#define SCHED_ALL_CPUS           ((1 << CPU_SETSIZE) - 1)
 
 /****************************************************************************
  * Public Data
@@ -139,7 +146,7 @@ DEFINE_PER_CPU_BSS(FAR struct tcb_s *, g_running_tasks);
 #  undef g_pendingtasks
 DEFINE_PER_CPU_BSS_BMP(dq_queue_t, g_pendingtasks);
 #  define g_pendingtasks this_cpu_var_bmp(g_pendingtasks)
-#endif 
+#endif
 
 /* This is the list of all tasks that are blocked waiting for a signal */
 
@@ -177,7 +184,7 @@ DEFINE_PER_CPU_BSS_BMP(dq_queue_t, g_inactivetasks);
 /* This is the value of the last process ID assigned to a task */
 
 #undef g_lastpid
-DEFINE_PER_CPU_BMP(volatile pid_t, g_lastpid) = CONFIG_SMP_NCPUS - 1;
+DEFINE_PER_CPU_BMP(volatile pid_t, g_lastpid) = CPU_SETSIZE - 1;
 #define g_lastpid this_cpu_var_bmp(g_lastpid)
 
 /* The following hash table is used for two things:
@@ -239,6 +246,12 @@ DEFINE_PER_CPU_BSS(struct tcb_s, g_idletcb);
 static const char g_idlename[] = "Idle_Task";
 #endif
 
+static inline void set_initstate(uint8_t state)
+{
+  g_nx_initstate = state;
+  SPIN_KICK();
+}
+
 /****************************************************************************
  * Name: tasklist_initialize
  *
@@ -294,7 +307,7 @@ static void tasklist_initialize(void)
 
   /* TSTATE_WAIT_SEM */
 
-  tlist[TSTATE_WAIT_SEM].list = (FAR void *)offsetof(sem_t, waitlist);
+  tlist[TSTATE_WAIT_SEM].list = (FAR dq_queue_t *)offsetof(sem_t, waitlist);
   tlist[TSTATE_WAIT_SEM].attr = TLIST_ATTR_PRIORITIZED |
                                 TLIST_ATTR_OFFSET;
 
@@ -318,14 +331,14 @@ static void tasklist_initialize(void)
   /* TSTATE_WAIT_MQNOTEMPTY */
 
   tlist[TSTATE_WAIT_MQNOTEMPTY].list =
-    (FAR void *)offsetof(struct mqueue_inode_s, cmn.waitfornotempty);
+    (FAR dq_queue_t *)offsetof(struct mqueue_inode_s, cmn.waitfornotempty);
   tlist[TSTATE_WAIT_MQNOTEMPTY].attr = TLIST_ATTR_PRIORITIZED |
                                        TLIST_ATTR_OFFSET;
 
   /* TSTATE_WAIT_MQNOTFULL */
 
   tlist[TSTATE_WAIT_MQNOTFULL].list =
-    (FAR void *)offsetof(struct mqueue_inode_s, cmn.waitfornotfull);
+    (FAR dq_queue_t *)offsetof(struct mqueue_inode_s, cmn.waitfornotfull);
   tlist[TSTATE_WAIT_MQNOTFULL].attr = TLIST_ATTR_PRIORITIZED |
                                       TLIST_ATTR_OFFSET;
 #endif
@@ -362,7 +375,7 @@ static void idle_task_initialize(void)
   int i;
 
   memset(&g_idletcb, 0, sizeof(g_idletcb));
-  for (i = 0; i < CONFIG_SMP_NCPUS; i++)
+  for (i = 0; i < CPU_SETSIZE; i++)
     {
       tcb = &per_cpu_var_smp(g_idletcb, i);
 
@@ -423,9 +436,9 @@ static void idle_task_initialize(void)
       /* Set the IDLE task name */
 
 #  ifdef CONFIG_SMP
-      snprintf(tcb->name, CONFIG_TASK_NAME_SIZE, "CPU%d IDLE", i);
+      snprintf(tcb->name, sizeof(tcb->name), "CPU%d IDLE", i);
 #  else
-      strlcpy(tcb->name, g_idlename, CONFIG_TASK_NAME_SIZE);
+      strlcpy(tcb->name, g_idlename, sizeof(tcb->name));
 #  endif
 
 #endif /* CONFIG_TASK_NAME_SIZE */
@@ -469,7 +482,7 @@ static void idle_group_initialize(void)
 
   /* Assign the process ID(s) of ZERO to the idle task(s) */
 
-  for (i = 0; i < CONFIG_SMP_NCPUS; i++)
+  for (i = 0; i < CPU_SETSIZE; i++)
     {
       tcb = &per_cpu_var_smp(g_idletcb, i);
 
@@ -479,15 +492,15 @@ static void idle_group_initialize(void)
       /* Allocate the IDLE group */
 
       DEBUGVERIFY(
-        group_allocate(tcb, tcb->flags));
+        group_allocate(tcb, tcb->flags, 0, NULL));
 
       /* Initialize the task join */
 
       nxtask_joininit(tcb);
 
 #ifdef CONFIG_SMP
-      /* Create a stack for all CPU IDLE threads (except CPU0 which already
-       * has a stack).
+      /* Create a stack for all CPU IDLE threads except CPU0, which already
+       * has a stack.
        */
 
       if (i > 0)
@@ -544,7 +557,7 @@ void nx_start(void)
 
   /* Boot up is complete */
 
-  g_nx_initstate = OSINIT_BOOT;
+  set_initstate(OSINIT_BOOT);
   sched_trace_mark("BOOT");
 
 #ifdef CONFIG_SCHED_WORKQUEUE
@@ -554,6 +567,10 @@ void nx_start(void)
   /* Initialize wdog list ***************************************************/
 
   wdlist_initialize();
+
+  /* Initialize hrtimer *****************************************************/
+
+  hrtimer_initialize();
 
   /* Initialize task list table *********************************************/
 
@@ -565,7 +582,7 @@ void nx_start(void)
 
   /* Task lists are initialized */
 
-  g_nx_initstate = OSINIT_TASKLISTS;
+  set_initstate(OSINIT_TASKLISTS);
   sched_trace_mark("TASKLISTS");
 
   /* Initialize RTOS Data ***************************************************/
@@ -632,6 +649,10 @@ void nx_start(void)
   up_extraheaps_init();
 #endif
 
+#ifdef CONFIG_PERF_EVENTS
+  perf_event_init();
+#endif
+
 #ifdef CONFIG_MM_IOB
   /* Initialize IO buffering */
 
@@ -641,14 +662,14 @@ void nx_start(void)
   /* Initialize the logic that determine unique process IDs. */
 
   i = 1 << LOG2_CEIL(CONFIG_PID_INITIAL_COUNT);
-#if CONFIG_SMP_NCPUS >= CONFIG_PID_INITIAL_COUNT
-  while (i <= CONFIG_SMP_NCPUS)
+#if CPU_SETSIZE >= CONFIG_PID_INITIAL_COUNT
+  while (i <= CPU_SETSIZE)
     {
       i <<= 1;
     }
 #endif
 
-  g_pidhash = kmm_zalloc(sizeof(*g_pidhash) * i);
+  g_pidhash = kmm_zalloc(sizeof(*g_pidhash) * (size_t)i);
   DEBUGASSERT(g_pidhash);
 
   g_npidhash = i;
@@ -657,11 +678,11 @@ void nx_start(void)
 
   idle_group_initialize();
 
-  g_lastpid = CONFIG_SMP_NCPUS - 1;
+  g_lastpid = CPU_SETSIZE - 1;
 
   /* The memory manager is available */
 
-  g_nx_initstate = OSINIT_MEMORY;
+  set_initstate(OSINIT_MEMORY);
   sched_trace_mark("MEMORY");
 
   /* Initialize tasking data structures */
@@ -739,7 +760,7 @@ void nx_start(void)
 
   /* Hardware resources are now available */
 
-  g_nx_initstate = OSINIT_HARDWARE;
+  set_initstate(OSINIT_HARDWARE);
   sched_trace_mark("HARDWARE");
 
   /* Setup for Multi-Tasking ************************************************/
@@ -750,7 +771,7 @@ void nx_start(void)
 
   /* Initialize stdio for the IDLE task of each CPU */
 
-  for (i = 0; i < CONFIG_SMP_NCPUS; i++)
+  for (i = 0; i < CPU_SETSIZE; i++)
     {
       if (i > 0)
         {
@@ -787,7 +808,7 @@ void nx_start(void)
 
   /* The OS is fully initialized and we are beginning multi-tasking */
 
-  g_nx_initstate = OSINIT_OSREADY;
+  set_initstate(OSINIT_OSREADY);
   sched_trace_mark("OSREADY");
 
   /* Create initial tasks and bring-up the system */
@@ -796,7 +817,7 @@ void nx_start(void)
 
   /* Enter to idleloop */
 
-  g_nx_initstate = OSINIT_IDLELOOP;
+  set_initstate(OSINIT_IDLELOOP);
   sched_trace_mark("IDLELOOP");
 
   /* Let other threads have access to the memory manager */

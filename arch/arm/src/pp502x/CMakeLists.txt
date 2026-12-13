@@ -28,14 +28,21 @@ get_target_property(NUTTX_SRCS nuttx SOURCES)
 list(FILTER NUTTX_SRCS EXCLUDE REGEX "arm_head\\.S$")
 set_property(TARGET nuttx PROPERTY SOURCES ${NUTTX_SRCS})
 
-get_target_property(ARCH_SRCS arch SOURCES)
-list(FILTER ARCH_SRCS EXCLUDE REGEX "arm_vectortab\\.S$")
-set_property(TARGET arch PROPERTY SOURCES ${ARCH_SRCS})
+# arm_a_r registers the default table later. Do not compile it for this chip.
+set_source_files_properties(
+  ${CMAKE_CURRENT_LIST_DIR}/../arm_a_r/arm_vectortab.S TARGET_DIRECTORY nuttx
+  PROPERTIES HEADER_FILE_ONLY TRUE)
 
 target_sources(nuttx PRIVATE pp502x_head.S)
 
-set(SRCS pp502x_allocateheap.c pp502x_cache.c pp502x_decodeirq.c pp502x_irq.c
-         pp502x_lowsetup.c pp502x_serial.c)
+set(SRCS
+    pp502x_allocateheap.c
+    pp502x_cache.c
+    pp502x_decodeirq.c
+    pp502x_gpio.c
+    pp502x_irq.c
+    pp502x_lowsetup.c
+    pp502x_serial.c)
 
 if(NOT CONFIG_SCHED_TICKLESS)
   list(APPEND SRCS pp502x_timerisr.c)
@@ -43,6 +50,10 @@ endif()
 
 if(NOT CONFIG_ARCH_IDLE_CUSTOM)
   list(APPEND SRCS pp502x_idle.c)
+endif()
+
+if(CONFIG_PP502X_I2C)
+  list(APPEND SRCS pp502x_i2c.c)
 endif()
 
 target_sources(arch PRIVATE ${SRCS} ../arm/arm_nommuhead.S)

@@ -47,6 +47,7 @@
 #include <nuttx/event.h>
 #include <nuttx/queue.h>
 #include <nuttx/wdog.h>
+#include <nuttx/hrtimer.h>
 #include <nuttx/fs/fs.h>
 #include <nuttx/mm/map.h>
 #include <nuttx/tls.h>
@@ -108,6 +109,7 @@
 #define TCB_FLAG_SIGMASK_SAVED     (1 << 7)                      /* Bit 7: sigsavedmask to restore */
 #define TCB_FLAG_UNINTERRUPTIBLE   (1 << 8)                      /* Bit 8: Blocking wait ignores signals */
 #define TCB_FLAG_EXIT_COUNTED      (1 << 9)                      /* Bit 9: Counted as exited in group */
+#define TCB_FLAG_USER_FAULT        (1 << 10)                     /* Bit 10: Bad user address in syscall */
 
 /* Values for the struct tcb_s shared_flags bits.  Other tasks and CPUs
  * change them, so they are accessed with atomic operations.  They are
@@ -236,12 +238,12 @@
 #  define get_task_name(tcb)         "<noname>"
 #endif
 
-#define SMP_CALL_INITIALIZER(func, arg) {(func), (arg)}
+#define CPU_CALL_INITIALIZER(func, arg) {(func), (arg)}
 
 #define running_regs()               ((FAR void **)(g_running_task->xcp.regs))
 
 #if defined(CONFIG_BUILD_FLAT) || defined(__KERNEL__)
-#  define is_idle_task(t)            ((t)->pid < CONFIG_SMP_NCPUS)
+#  define is_idle_task(t)            ((t)->pid < CPU_SETSIZE)
 #else
 #  define is_idle_task(t)            false
 #endif
@@ -586,10 +588,12 @@ struct task_group_s
    *
    * The waiter array is allocated lazily on first signalfd poll setup and
    * freed at group teardown, so a group that never uses signalfd carries
-   * only this NULL pointer rather than a fixed-size array.
+   * only this NULL pointer rather than a fixed-size array.  It grows by
+   * CONFIG_SIGNAL_FD_NPOLLWAITERS entries when it is full.
    */
 
   FAR struct pollfd_s **tg_sigfds;
+  unsigned int tg_nsigfds;          /* Number of entries in tg_sigfds       */
 #endif
 
 #ifdef CONFIG_SIG_DEFAULT
@@ -616,6 +620,7 @@ struct task_group_s
   /* File descriptors *******************************************************/
 
   struct fdlist tg_fdlist;          /* Maps file descriptor to file         */
+  FAR char *tg_cwd;                 /* Current directory, NULL = home       */
 
 #ifdef CONFIG_FS_CHROOT
   /* chroot() jail **********************************************************/
@@ -629,6 +634,12 @@ struct task_group_s
 
   spinlock_t tg_lock;               /* SpinLock for group */
   rmutex_t   tg_mutex;              /* Mutex for group */
+
+  /* Task group heap ********************************************************/
+
+#ifdef CONFIG_MM_TASK_HEAP
+  FAR struct mm_heap_s *tg_heap;    /* Task group heap */
+#endif
 };
 
 /* struct tcb_s *************************************************************/
@@ -700,6 +711,11 @@ struct tcb_s
   int16_t  irqcount;                     /* 0=Not in critical section       */
 #endif
   int16_t  errcode;                      /* Used to pass error information  */
+#if defined(CONFIG_LIB_SYSCALL) && \
+    defined(CONFIG_ARCH_HAVE_SYSCALL_THREAD_RETURN)
+  uint8_t  kcancel;                      /* Canceled in a system call: ends */
+                                         /* when the call is over           */
+#endif
 
 #if CONFIG_RR_INTERVAL > 0 || defined(CONFIG_SCHED_SPORADIC)
   int32_t  timeslice;                    /* RR timeslice OR Sporadic budget */
@@ -732,6 +748,10 @@ struct tcb_s
   FAR void *stack_base_ptr;              /* Adjusted initial stack pointer  */
                                          /* after the frame has been        */
                                          /* removed from the stack.         */
+#if defined(CONFIG_ARCH_SHADOW_STACK) || defined(CONFIG_ARCH_HW_SHADOW_STACK)
+  uintptr_t shadow_base_ptr;             /* Ptr to shadow bottom            */
+  uintptr_t shadow_top_ptr;              /* Ptr to shadow top               */
+#endif
 
   /* vfork() Support ********************************************************/
 
@@ -804,6 +824,13 @@ struct tcb_s
   clock_t busywait_total;                /* Total time of busywait          */
   void   *busywait_caller;               /* Caller of busywait              */
   void   *busywait_max_caller;           /* Caller of max busywait          */
+#endif
+
+  /* Perf support ***********************************************************/
+
+#ifdef CONFIG_PERF_EVENTS
+  FAR struct perf_event_context_s *perf_event_ctx;
+  mutex_t perf_event_mutex;
 #endif
 
   /* State save areas *******************************************************/
@@ -883,18 +910,25 @@ begin_packed_struct struct aligned_data(8) tcbinfo_s
 
 typedef CODE void (*nxsched_foreach_t)(FAR struct tcb_s *tcb, FAR void *arg);
 
-/* This is the callback type used by nxsched_smp_call() */
+/* This is the callback type used by nxsched_cpu_call() */
 
-#ifdef CONFIG_SMP
-typedef CODE int (*nxsched_smp_call_t)(FAR void *arg);
+#ifndef CONFIG_UP
+typedef CODE int (*nxsched_cpu_call_t)(FAR void *arg);
 
-struct smp_call_cookie_s;
-struct smp_call_data_s
+struct cpu_call_cookie_s;
+struct cpu_call_data_s
 {
-  nxsched_smp_call_t            func;
+  nxsched_cpu_call_t            func;
   FAR void                     *arg;
-  FAR struct smp_call_cookie_s *cookie;
-  sq_entry_t                    node[CONFIG_SMP_NCPUS];
+  FAR struct cpu_call_cookie_s *cookie;
+  sq_entry_t                    node[CONFIG_NCPUS];
+};
+
+struct cpu_call_delay_data_s
+{
+  struct cpu_call_data_s call;
+  struct hrtimer_s       delay;
+  cpu_set_t              cpuset;
 };
 #endif
 
@@ -913,16 +947,16 @@ extern "C"
 /* Maximum time with pre-emption disabled or with IRQs disabled. */
 
 #if CONFIG_SCHED_CRITMONITOR_MAXTIME_PREEMPTION >= 0
-extern clock_t g_preemp_max[CONFIG_SMP_NCPUS];
+extern clock_t g_preemp_max[CPU_SETSIZE];
 #endif /* CONFIG_SCHED_CRITMONITOR_MAXTIME_PREEMPTION  >= 0 */
 
 #if CONFIG_SCHED_CRITMONITOR_MAXTIME_IRQDISABLE >= 0
-extern clock_t g_irqdis_max[CONFIG_SMP_NCPUS];
+extern clock_t g_irqdis_max[CPU_SETSIZE];
 #endif /* CONFIG_SCHED_CRITMONITOR_MAXTIME_IRQDISABLE >= 0 */
 
 #if CONFIG_SCHED_CRITMONITOR_MAXTIME_BUSYWAIT >= 0
-extern clock_t g_busywait_max[CONFIG_SMP_NCPUS];
-extern clock_t g_busywait_total[CONFIG_SMP_NCPUS];
+extern clock_t g_busywait_max[CPU_SETSIZE];
+extern clock_t g_busywait_total[CPU_SETSIZE];
 #endif /* CONFIG_SCHED_CRITMONITOR_MAXTIME_BUSYWAIT >= 0 */
 
 /* g_running_tasks[] holds a references to the running task for each CPU.
@@ -1132,6 +1166,29 @@ int nxtask_init(FAR struct tcb_s *tcb, const char *name, int priority,
                 FAR void *stack, uint32_t stack_size, main_t entry,
                 FAR char * const argv[], FAR char * const envp[],
                 FAR const posix_spawn_file_actions_t *actions);
+
+/****************************************************************************
+ * Name: nxtask_init_with_heapsize
+ *
+ * Description:
+ *   This function is identical to nxtask_init() except that the initial
+ *   size of the task's private heap is specified.
+ *
+ * Input Parameters:
+ *   heapsize - Size of the task's private heap, or 0 for the default
+ *
+ * Returned Value:
+ *   See nxtask_init().
+ *
+ ****************************************************************************/
+
+int nxtask_init_with_heapsize(FAR struct tcb_s *tcb, const char *name,
+                              int priority, FAR void *stack,
+                              uint32_t stack_size, main_t entry,
+                              FAR char * const argv[],
+                              FAR char * const envp[],
+                              FAR const posix_spawn_file_actions_t *actions,
+                              size_t heapsize);
 
 /****************************************************************************
  * Name: nxtask_uninit
@@ -1710,9 +1767,9 @@ void nxsched_dumponexit(void);
 #  define nxsched_dumponexit()
 #endif /* CONFIG_SCHED_DUMP_ON_EXIT */
 
-#ifdef CONFIG_SMP
+#ifndef CONFIG_UP
 /****************************************************************************
- * Name: nxsched_smp_call_handler
+ * Name: nxsched_cpu_call_handler
  *
  * Description:
  *   SMP function call handler
@@ -1727,11 +1784,11 @@ void nxsched_dumponexit(void);
  *
  ****************************************************************************/
 
-int nxsched_smp_call_handler(int irq, FAR void *context,
+int nxsched_cpu_call_handler(int irq, FAR void *context,
                              FAR void *arg);
 
 /****************************************************************************
- * Name: nxsched_smp_call_init
+ * Name: nxsched_cpu_call_init
  *
  * Description:
  *   Init call_data
@@ -1746,11 +1803,36 @@ int nxsched_smp_call_handler(int irq, FAR void *context,
  *
  ****************************************************************************/
 
-void nxsched_smp_call_init(FAR struct smp_call_data_s *data,
-                           nxsched_smp_call_t func, FAR void *arg);
+void nxsched_cpu_call_init(FAR struct cpu_call_data_s *data,
+                           nxsched_cpu_call_t func, FAR void *arg);
 
 /****************************************************************************
- * Name: nxsched_smp_call_single
+ * Name: nxsched_cpu_call_delay_init
+ *
+ * Description:
+ *   Init call_data
+ *
+ * Input Parameters:
+ *   data  - Call data
+ *   func  - Function
+ *   arg   - Function args
+ *
+ * Returned Value:
+ *   Result
+ *
+ ****************************************************************************/
+
+static inline_function
+void nxsched_cpu_call_delay_init(FAR struct cpu_call_delay_data_s *data,
+                                 nxsched_cpu_call_t func, FAR void *arg)
+{
+  nxsched_cpu_call_init(&data->call, func, arg);
+  hrtimer_init(&data->delay);
+  CPU_ZERO(&data->cpuset);
+}
+
+/****************************************************************************
+ * Name: nxsched_cpu_call_single
  *
  * Description:
  *   Call function on single processor, wait function callback
@@ -1765,11 +1847,11 @@ void nxsched_smp_call_init(FAR struct smp_call_data_s *data,
  *
  ****************************************************************************/
 
-int nxsched_smp_call_single(int cpuid, nxsched_smp_call_t func,
+int nxsched_cpu_call_single(int cpuid, nxsched_cpu_call_t func,
                             FAR void *arg);
 
 /****************************************************************************
- * Name: nxsched_smp_call
+ * Name: nxsched_cpu_call
  *
  * Description:
  *   Call function on multi processors, wait function callback
@@ -1784,11 +1866,11 @@ int nxsched_smp_call_single(int cpuid, nxsched_smp_call_t func,
  *
  ****************************************************************************/
 
-int nxsched_smp_call(cpu_set_t cpuset, nxsched_smp_call_t func,
+int nxsched_cpu_call(cpu_set_t cpuset, nxsched_cpu_call_t func,
                      FAR void *arg);
 
 /****************************************************************************
- * Name: nxsched_smp_call_single_async
+ * Name: nxsched_cpu_call_single_async
  *
  * Description:
  *   Call function on single processor async
@@ -1802,11 +1884,30 @@ int nxsched_smp_call(cpu_set_t cpuset, nxsched_smp_call_t func,
  *
  ****************************************************************************/
 
-int nxsched_smp_call_single_async(int cpuid,
-                                  FAR struct smp_call_data_s *data);
+int nxsched_cpu_call_single_async(int cpuid,
+                                  FAR struct cpu_call_data_s *data);
 
 /****************************************************************************
- * Name: nxsched_smp_call_async
+ * Name: nxsched_cpu_call_single_delay
+ *
+ * Description:
+ *   Call function on single processor async after ticks delay
+ *
+ * Input Parameters:
+ *   cpuset - Target cpuset
+ *   delay  - Delay ticks
+ *   data   - Call data
+ *
+ * Returned Value:
+ *   Result
+ *
+ ****************************************************************************/
+
+int nxsched_cpu_call_single_delay(int cpuid, clock_t delay,
+                                  FAR struct cpu_call_delay_data_s *data);
+
+/****************************************************************************
+ * Name: nxsched_cpu_call_async
  *
  * Description:
  *   Call function on multi processors async
@@ -1820,8 +1921,28 @@ int nxsched_smp_call_single_async(int cpuid,
  *
  ****************************************************************************/
 
-int nxsched_smp_call_async(cpu_set_t cpuset,
-                           FAR struct smp_call_data_s *data);
+int nxsched_cpu_call_async(cpu_set_t cpuset,
+                           FAR struct cpu_call_data_s *data);
+
+/****************************************************************************
+ * Name: nxsched_cpu_call_delay
+ *
+ * Description:
+ *   Call function on multi processors async after ticks delay
+ *
+ * Input Parameters:
+ *   cpuset - Target cpuset
+ *   delay  - Delay ticks
+ *   data   - Call data
+ *
+ * Returned Value:
+ *   Result
+ *
+ ****************************************************************************/
+
+int nxsched_cpu_call_delay(cpu_set_t cpuset, clock_t delay,
+                           FAR struct cpu_call_delay_data_s *data);
+
 #endif
 
 /****************************************************************************

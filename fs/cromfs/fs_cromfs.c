@@ -191,11 +191,13 @@ const struct mountpt_operations g_cromfs_operations =
   NULL,              /* write */
   NULL,              /* seek */
   cromfs_ioctl,      /* ioctl */
-  NULL,              /* mmap */
   NULL,              /* truncate */
   NULL,              /* poll */
   NULL,              /* readv */
   NULL,              /* writev */
+#ifdef CONFIG_FS_FILEMAP
+  NULL,              /* mmap */
+#endif
 
   NULL,              /* sync */
   cromfs_dup,        /* dup */
@@ -581,17 +583,17 @@ static int cromfs_compare_node(FAR const struct cromfs_volume_s *fs,
               cpnode->info->ci_child = node->u.cn_child;
             }
 #else
-            {
-              /* This first node under the directory will be the hard
-               * link ".".
-               */
+          {
+            /* This first node under the directory will be the hard
+             * link ".".
+             */
 
-              ret = cromfs_child_node(fs, node, cpnode->info);
-              if (ret < 0)
-                {
-                  return ret;
-                }
-            }
+            ret = cromfs_child_node(fs, node, cpnode->info);
+            if (ret < 0)
+              {
+                return ret;
+              }
+          }
 #endif
 
           cpnode->offset = offset;

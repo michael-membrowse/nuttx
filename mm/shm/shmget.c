@@ -47,7 +47,13 @@
 
 struct shm_info_s g_shminfo =
 {
-  NXMUTEX_INITIALIZER
+  NXMUTEX_INITIALIZER,
+  {
+    [0 ... CONFIG_ARCH_SHM_MAXREGIONS - 1] =
+      {
+        .sr_lock = NXMUTEX_INITIALIZER
+      }
+  }
 };
 
 /****************************************************************************
@@ -115,11 +121,10 @@ static int shm_reserve(key_t key, int shmflg)
         {
           /* No... reserve it for the caller now */
 
-          memset(region, 0, sizeof(struct shm_region_s));
           region->sr_key   = key;
           region->sr_flags = SRFLAG_INUSE;
-
-          nxmutex_init(&region->sr_lock);
+          region->sr_pages = NULL;
+          memset(&region->sr_ds, 0, sizeof(struct shmid_ds));
 
           /* Set the low-order nine bits of shm_perm.mode to the low-order
            * nine bits of shmflg.
@@ -287,7 +292,11 @@ static int shm_create(key_t key, size_t size, int shmflg)
     {
       /* Free any partial allocations and unreserve the region */
 
-      shm_destroy(shmid);
+      if (nxmutex_lock(&g_shminfo.si_region[shmid].sr_lock) == OK)
+        {
+          shm_destroy(shmid);
+        }
+
       return ret;
     }
 
@@ -435,6 +444,14 @@ int shmget(key_t key, size_t size, int shmflg)
 
   else
     {
+      /* If both IPC_CREAT and IPC_EXCL are set, fail with EEXIST */
+
+      if ((shmflg & (IPC_CREAT | IPC_EXCL)) == (IPC_CREAT | IPC_EXCL))
+        {
+          ret = -EEXIST;
+          goto errout_with_lock;
+        }
+
       /* Remember the shared memory ID */
 
       shmid = ret;

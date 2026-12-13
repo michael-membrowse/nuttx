@@ -385,22 +385,26 @@ int netlink_add_terminator(NETLINK_HANDLE handle,
  * Name: netlink_add_ack
  *
  * Description:
- *   Add one NLMSG_ERROR response with error 0 (an ACK) for a request.
+ *   Add one NLMSG_ERROR response for a request: the error of the request,
+ *   or error 0 (an ACK).  As Linux, an error response holds a copy of the
+ *   whole request, and an ACK holds only the request header.
  *
  * Input Parameters:
  *   handle - The handle previously provided to the sendto() implementation
  *            for the protocol.  This is an opaque reference to the Netlink
  *            socket state structure.
- *   req    - The request message header.
+ *   req    - The request message.
+ *   error  - The result of the request: zero or a negated errno value.
  *
  * Returned Value:
- *   Zero (OK) is returned if the ACK was successfully added to the
+ *   Zero (OK) is returned if the response was successfully added to the
  *   response list.
  *   A negated error value is returned if an unexpected error occurred.
  *
  ****************************************************************************/
 
-int netlink_add_ack(NETLINK_HANDLE handle, FAR const struct nlmsghdr *req);
+int netlink_add_ack(NETLINK_HANDLE handle, FAR const struct nlmsghdr *req,
+                    int error);
 
 /****************************************************************************
  * Name: netlink_tryget_response
@@ -423,6 +427,23 @@ FAR struct netlink_response_s *
 netlink_tryget_response(FAR struct netlink_conn_s *conn);
 
 /****************************************************************************
+ * Name: netlink_restore_response
+ *
+ * Description:
+ *   Put a response back at the head of the pending response list, so that
+ *   the next receive returns it again (MSG_PEEK).
+ *
+ * Input Parameters:
+ *   conn - The Netlink connection
+ *   resp - The response that netlink_tryget_response() or
+ *          netlink_get_response() returned
+ *
+ ****************************************************************************/
+
+void netlink_restore_response(FAR struct netlink_conn_s *conn,
+                              FAR struct netlink_response_s *resp);
+
+/****************************************************************************
  * Name: netlink_get_response
  *
  * Description:
@@ -436,11 +457,13 @@ netlink_tryget_response(FAR struct netlink_conn_s *conn);
  *   conn     - The Netlink connection
  *   response - The next response from the head of the pending response list
  *              is returned.  This function will block until a response is
- *              received if the pending response list is empty.  NULL will be
- *              returned only in the event of a failure.
+ *              received if the pending response list is empty, or until the
+ *              receive timeout of the socket (SO_RCVTIMEO) expires.  NULL
+ *              will be returned only in the event of a failure.
  *
  * Returned Value:
  *   Zero (OK) is returned if the notification was successfully set up.
+ *   -EAGAIN is returned if the receive timeout expired.
  *   A negated error value is returned if an unexpected error occurred
  *
  ****************************************************************************/

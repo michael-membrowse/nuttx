@@ -62,6 +62,7 @@
 #define ONOCR     (1 << 4)  /* Bit 4:  No CR output at column 0 */
 #define ONLRET    (1 << 5)  /* Bit 5:  NL performs CR function */
 #define OFILL     (1 << 6)  /* Bit 6:  Use fill characters for delay */
+#define OFDEL     (1 << 7)  /* Bit 7:  Fill is DEL, else NUL */
 #define NLDLY     (1 << 8)  /* Bit 8:  Select newline delays: */
 #  define NL0     (0 << 8)  /*   Newline character type 0 */
 #  define NL1     (1 << 8)  /*   Newline character type 1 */
@@ -259,6 +260,18 @@ struct termios
   speed_t c_speed;          /* Input/output speed (non-POSIX) */
 };
 
+#ifndef __STRUCT_WINSIZE_DEFINED
+#define __STRUCT_WINSIZE_DEFINED
+struct winsize
+{
+  uint16_t ws_row;
+  uint16_t ws_col;
+
+  uint16_t ws_xpixel; /* unused */
+  uint16_t ws_ypixel; /* unused */
+};
+#endif
+
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/
@@ -325,6 +338,11 @@ int tcsendbreak(int fd, int duration);
 /* Set the parameters associated with the terminal */
 
 int tcsetattr(int fd, int options, FAR const struct termios *termiosp);
+
+/* Get/set the terminal window size */
+
+int tcgetwinsize(int fd, FAR struct winsize *winsize_p);
+int tcsetwinsize(int fd, FAR const struct winsize *winsize_p);
 
 #ifdef __cplusplus
 }

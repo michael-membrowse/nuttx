@@ -43,6 +43,10 @@
 
 #include "arm64_arch.h"
 
+#ifdef CONFIG_PERF_EVENTS
+#include "arm64_pmuv3.h"
+#endif
+
 #ifdef CONFIG_ARCH_FPU
 #include "arm64_fpu.h"
 #endif
@@ -76,6 +80,10 @@ INIT_STACK_ARRAY_DEFINE(g_interrupt_stack, CONFIG_NCPUS,
 INIT_STACK_ARRAY_DEFINE(g_interrupt_fiq_stack, CONFIG_NCPUS,
                         INTSTACK_SIZE);
 #endif
+
+#undef g_interrupt_context
+DEFINE_PER_CPU_BSS(volatile bool, g_interrupt_context);
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
@@ -184,6 +192,12 @@ void up_initialize(void)
 #ifdef CONFIG_ARCH_DMA
 
   arm64_dma_initialize();
+
+#endif
+
+#ifdef CONFIG_PERF_EVENTS
+
+  arm64_pmu_initialize();
 
 #endif
 

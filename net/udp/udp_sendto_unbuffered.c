@@ -56,7 +56,7 @@
  * in some additional domain selection support.
  */
 
-#if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
+#if defined(CONFIG_NET_IPv4) || defined(CONFIG_NET_IPv6)
 #  define NEED_IPDOMAIN_SUPPORT 1
 #endif
 
@@ -78,52 +78,6 @@ struct sendto_s
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
-
-/****************************************************************************
- * Name: sendto_ipselect
- *
- * Description:
- *   If both IPv4 and IPv6 support are enabled, then we will need to select
- *   which one to use when generating the outgoing packet.  If only one
- *   domain is selected, then the setup is already in place and we need do
- *   nothing.
- *
- * Input Parameters:
- *   dev    - The structure of the network driver that caused the event
- *   pstate - sendto state structure
- *
- * Returned Value:
- *   None
- *
- * Assumptions:
- *   This function must be called with the network locked.
- *
- ****************************************************************************/
-
-#ifdef NEED_IPDOMAIN_SUPPORT
-static inline void sendto_ipselect(FAR struct net_driver_s *dev,
-                                   FAR struct sendto_s *pstate)
-{
-  FAR struct udp_conn_s *conn = pstate->st_conn;
-
-  /* Which domain the socket support */
-
-  if (conn->domain == PF_INET ||
-      (conn->domain == PF_INET6 &&
-       ip6_is_ipv4addr((FAR struct in6_addr *)conn->u.ipv6.raddr)))
-    {
-      /* Select the IPv4 domain */
-
-      udp_ipv4_select(dev);
-    }
-  else /* if (psock->s_domain == PF_INET6) */
-    {
-      /* Select the IPv6 domain */
-
-      udp_ipv6_select(dev);
-    }
-}
-#endif
 
 /****************************************************************************
  * Name: sendto_eventhandler
@@ -240,7 +194,7 @@ static uint32_t sendto_eventhandler(FAR struct net_driver_s *dev,
            * place and we need do nothing.
            */
 
-          sendto_ipselect(dev, pstate);
+          udp_ip_select(dev, pstate->st_conn);
 #endif
 
           pstate->st_sndlen = pstate->st_buflen;
@@ -342,7 +296,7 @@ ssize_t psock_udp_sendto(FAR struct socket *psock, FAR const void *buf,
       return -EDESTADDRREQ;
     }
 
-#if defined(CONFIG_NET_ARP_SEND) || defined(CONFIG_NET_ICMPv6_NEIGHBOR)
+#if defined(CONFIG_NET_ARP_SEND) || defined(CONFIG_NET_NEIGHBOR_SEND)
 #ifdef CONFIG_NET_ARP_SEND
   /* Assure the IPv4 destination address maps to a valid MAC address in
    * the ARP table.
@@ -385,7 +339,7 @@ ssize_t psock_udp_sendto(FAR struct socket *psock, FAR const void *buf,
     }
 #endif /* CONFIG_NET_ARP_SEND */
 
-#ifdef CONFIG_NET_ICMPv6_NEIGHBOR
+#ifdef CONFIG_NET_NEIGHBOR_SEND
   /* Assure the IPv6 destination address maps to a valid MAC address in
    * the neighbor table.
    */
@@ -422,10 +376,10 @@ ssize_t psock_udp_sendto(FAR struct socket *psock, FAR const void *buf,
 
       if (!net_ipv6addr_cmp(destipaddr, g_ipv6_unspecaddr))
         {
-          ret = icmpv6_neighbor(NULL, destipaddr);
+          ret = neighbor_send(NULL, destipaddr);
         }
     }
-#endif /* CONFIG_NET_ICMPv6_NEIGHBOR */
+#endif /* CONFIG_NET_NEIGHBOR_SEND */
 
   /* Did we successfully get the address mapping? */
 
@@ -434,7 +388,7 @@ ssize_t psock_udp_sendto(FAR struct socket *psock, FAR const void *buf,
       nerr("ERROR: Peer not reachable\n");
       return ret;
     }
-#endif /* CONFIG_NET_ARP_SEND || CONFIG_NET_ICMPv6_NEIGHBOR */
+#endif /* CONFIG_NET_ARP_SEND || CONFIG_NET_NEIGHBOR_SEND */
 
   /* Initialize the state structure.  This is done with the network
    * locked because we don't want anything to happen until we are
@@ -505,7 +459,7 @@ ssize_t psock_udp_sendto(FAR struct socket *psock, FAR const void *buf,
        */
 
       conn->sending++;
-      netdev_txnotify_dev(state.st_dev, UDP_POLL);
+      netdev_txnotify(state.st_dev, UDP_POLL);
 
       /* Wait for either the receive to complete or for an error/timeout to
        * occur. NOTES: conn_dev_sem_timedwait will also terminate if a signal

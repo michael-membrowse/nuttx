@@ -41,11 +41,21 @@
 
 size_t wcrtomb(FAR char *s, wchar_t wc, FAR mbstate_t *ps)
 {
+  static mbstate_t state;
+  char buf[1];
+
+  if (ps == NULL)
+    {
+      ps = &state;
+    }
+
   if (s == NULL)
     {
-      return 0;
+      s  = buf;
+      wc = L'\0';
     }
-  else if ((unsigned)wc < 0x80)
+
+  if ((unsigned)wc < 0x80)
     {
       *s = wc;
       return 1;
@@ -56,14 +66,15 @@ size_t wcrtomb(FAR char *s, wchar_t wc, FAR mbstate_t *ps)
       *s = 0x80 | (wc & 0x3f);
       return 2;
     }
-  else if ((unsigned)wc < 0xd800 || (unsigned)wc <= 0xffff)
+  else if ((unsigned)wc < 0xd800 ||
+           ((unsigned)wc >= 0xe000 && (unsigned)wc <= 0xffff))
     {
       *s++ = 0xe0 | (wc >> 12);
       *s++ = 0x80 | ((wc >> 6) & 0x3f);
       *s = 0x80 | (wc & 0x3f);
       return 3;
     }
-  else if ((unsigned long)wc < 0x110000)
+  else if ((unsigned long)wc >= 0x10000 && (unsigned long)wc < 0x110000)
     {
       *s++ = 0xf0 | ((unsigned long)wc >> 18);
       *s++ = 0x80 | ((wc >> 12) & 0x3f);
@@ -72,6 +83,10 @@ size_t wcrtomb(FAR char *s, wchar_t wc, FAR mbstate_t *ps)
       return 4;
     }
 
+  /* A surrogate (U+D800 to U+DFFF) or a value above U+10FFFF is no
+   * character.
+   */
+
   set_errno(EILSEQ);
-  return -1;
+  return (size_t)-1;
 }

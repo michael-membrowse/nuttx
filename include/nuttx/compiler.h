@@ -265,6 +265,10 @@
 
 /* Built-in functions */
 
+#  ifndef __has_builtin
+#    define __has_builtin(x) 0
+#  endif
+
 /* The <stddef.h> header shall define the following macros:
  *
  * offsetof(type, member-designator)
@@ -344,6 +348,15 @@
 
 #  define is_constexpr(x) __builtin_constant_p(x)
 
+/* Check if two types are compatible at compile time */
+
+#  if __has_builtin(__is_same)
+#    define is_types_compatible(x, type) __is_same(__typeof__(x), type)
+#  else
+#    define is_types_compatible(x, type) \
+       __builtin_types_compatible_p(typeof(x), type)
+#  endif
+
 /* Assume the condition is satisfied.
  * We can use this to perform more aggressive compiler optimizations.
  * Please use this with caution, as it may cause runtime errors if you fail
@@ -354,6 +367,13 @@
 #    define compiler_assume(x) __builtin_assume(x)
 #  elif __GNUC__ >= 13 /* The assume(x) is supported since GCC 13. */
 #    define compiler_assume(x) __attribute__((assume(x)))
+#  elif defined(__has_builtin)
+#    if __has_builtin(__builtin_unreachable)
+#      define compiler_assume(x) \
+       do { if (!(x)) { __builtin_unreachable(); } } while(0)
+#    else
+#      define compiler_assume(x)
+#    endif
 #  else
 #    define compiler_assume(x) \
      do { if (!(x)) { __builtin_unreachable(); } } while(0)
@@ -1424,8 +1444,8 @@
 #  define farcall_function              __attribute__((long_call))
 #  define pure_function
 #  define const_function
-#  define predict_true(x) (x)
-#  define predict_false(x) (x)
+#  define predict_true(x)               (_Pragma("assume_if true") (x) _Pragma("assume_if restore"))
+#  define predict_false(x)              (_Pragma("assume_if false") (x) _Pragma("assume_if restore"))
 #  define is_constexpr(x)               __builtin_constant_p(x)
 #  define compiler_assume(x)
 #  define aligned_data(n)               __attribute__((aligned(n)))
@@ -1618,6 +1638,10 @@
 
 #  define memory_barrier()
 
+#endif
+
+#ifndef is_types_compatible
+#  define is_types_compatible(x, type) (0)
 #endif
 
 #ifdef CONFIG_DISABLE_FLOAT

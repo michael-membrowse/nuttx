@@ -298,6 +298,32 @@ void up_systempoweroff(void) noreturn_function;
 void up_systemreset(void) noreturn_function;
 
 /****************************************************************************
+ * Name: up_boot_entry
+ *
+ * Description:
+ *   Perform the architecture specific hand-off to an already loaded image:
+ *   leave the CPU in the state the image's boot protocol requires (typically
+ *   MMU and caches off), pass it the boot argument and enter it.
+ *
+ *   Parsing and loading the image is the caller's job; this only performs
+ *   the part that needs privileged, architecture specific instructions.  The
+ *   image may be any payload the boot protocol of this architecture accepts,
+ *   e.g. a Linux or a NuttX kernel.
+ *
+ *   Only available when CONFIG_BOARDCTL_BOOT_ENTRY is selected, and never
+ *   returns.
+ *
+ * Input Parameters:
+ *   entry - Entry point of the loaded image.
+ *   arg   - Boot argument passed to the image, e.g. a device tree.
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_BOARDCTL_BOOT_ENTRY
+void up_boot_entry(uintptr_t entry, uintptr_t arg) noreturn_function;
+#endif
+
+/****************************************************************************
  * Name: up_idle
  *
  * Description:
@@ -2089,7 +2115,6 @@ void up_timer_getmask(FAR clock_t *mask);
 
 #if defined(CONFIG_SCHED_TICKLESS) && defined(CONFIG_SCHED_TICKLESS_ALARM)
 int up_alarm_cancel(FAR struct timespec *ts);
-int up_alarm_tick_cancel(FAR clock_t *ticks);
 #endif
 
 /****************************************************************************
@@ -2117,10 +2142,8 @@ int up_alarm_tick_cancel(FAR clock_t *ticks);
  *
  ****************************************************************************/
 
-#if (defined(CONFIG_HRTIMER) && defined(CONFIG_ALARM_ARCH)) || \
-    (defined(CONFIG_SCHED_TICKLESS) && defined(CONFIG_SCHED_TICKLESS_ALARM))
+#if defined(CONFIG_SCHED_TICKLESS) && defined(CONFIG_SCHED_TICKLESS_ALARM)
 int up_alarm_start(FAR const struct timespec *ts);
-int up_alarm_tick_start(clock_t ticks);
 #endif
 
 /****************************************************************************
@@ -2161,7 +2184,6 @@ int up_alarm_tick_start(clock_t ticks);
 
 #if defined(CONFIG_SCHED_TICKLESS) && !defined(CONFIG_SCHED_TICKLESS_ALARM)
 int up_timer_cancel(FAR struct timespec *ts);
-int up_timer_tick_cancel(FAR clock_t *ticks);
 #endif
 
 /****************************************************************************
@@ -2189,10 +2211,8 @@ int up_timer_tick_cancel(FAR clock_t *ticks);
  *
  ****************************************************************************/
 
-#if (defined(CONFIG_HRTIMER) && defined(CONFIG_TIMER_ARCH)) || \
-    (defined(CONFIG_SCHED_TICKLESS) && !defined(CONFIG_SCHED_TICKLESS_ALARM))
+#if defined(CONFIG_SCHED_TICKLESS) && !defined(CONFIG_SCHED_TICKLESS_ALARM)
 int up_timer_start(FAR const struct timespec *ts);
-int up_timer_tick_start(clock_t ticks);
 #endif
 
 /****************************************************************************
@@ -2376,11 +2396,11 @@ int up_cpu_idlestack(int cpu, FAR struct tcb_s *tcb, size_t stack_size);
  *   initialized.
  *
  *   The OS initialization logic calls this function repeatedly until each
- *   CPU has been started, 1 through (CONFIG_SMP_NCPUS-1).
+ *   CPU has been started, 1 through (CPU_SETSIZE-1).
  *
  * Input Parameters:
  *   cpu - The index of the CPU being started.  This will be a numeric
- *         value in the range of one to (CONFIG_SMP_NCPUS-1).
+ *         value in the range of one to (CPU_SETSIZE-1).
  *         (CPU 0 is already active)
  *
  * Returned Value:
@@ -2390,9 +2410,7 @@ int up_cpu_idlestack(int cpu, FAR struct tcb_s *tcb, size_t stack_size);
 
 #ifdef CONFIG_SMP
 int up_cpu_start(int cpu);
-#endif
 
-#ifdef CONFIG_SMP
 /****************************************************************************
  * Name: up_send_smp_sched
  *
@@ -2413,16 +2431,18 @@ int up_cpu_start(int cpu);
  ****************************************************************************/
 
 int up_send_smp_sched(int cpu);
+#endif
 
 /****************************************************************************
- * Name: up_send_smp_call
+ * Name: up_send_cpu_call
  *
  * Description:
  *   Send smp call to target cpu
  *
  ****************************************************************************/
 
-void up_send_smp_call(cpu_set_t cpuset);
+#ifndef CONFIG_UP
+void up_send_cpu_call(cpu_set_t cpuset);
 #endif
 
 /****************************************************************************
@@ -3140,6 +3160,27 @@ void *up_memtag_set_tag(const void *addr, uint8_t tag);
 void up_memtag_tag_mem(const void *addr, size_t size);
 
 #endif /* CONFIG_ARCH_HAVE_MEMTAG */
+
+/****************************************************************************
+ * Name: up_static_branch_patch
+ *
+ * Description:
+ *   Patch a single jump_entry instruction at runtime. The arch
+ *   implementation replaces a NOP with a branch or vice-versa.
+ *
+ * Input Parameters:
+ *   entry  - Pointer to the jump_entry to patch
+ *   enable - true: emit branch; false: emit NOP
+ *
+ * Returned Value:
+ *   None
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_ARCH_JUMP_LABEL
+struct jump_entry_s;
+void up_static_branch_patch(FAR struct jump_entry_s *entry, bool enable);
+#endif
 
 #if defined(__cplusplus)
 }

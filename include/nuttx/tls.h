@@ -226,6 +226,9 @@ struct task_info_s
   rmutex_t         ta_modlock; /* Protects ta_modules */
   struct list_node ta_modules; /* Objects this task group loaded */
 #endif
+#ifdef CONFIG_MM_TASK_HEAP
+  FAR struct mm_heap_s *ta_heap; /* Heap this task allocates from */
+#endif
 };
 
 /* struct tls_cleanup_s *****************************************************/
@@ -300,6 +303,9 @@ struct tls_info_s
 
   uint16_t tl_size;                    /* Actual size with alignments */
   int tl_errno;                        /* Per-thread error number */
+#ifdef CONFIG_LIBC_DLFCN
+  int tl_dlerror;                      /* Per-thread dlfcn error number */
+#endif
   pid_t tl_tid;                        /* Thread ID */
   FAR char **tl_argv;                  /* Arguments first string */
 #ifdef CONFIG_TLS_EMUTLS

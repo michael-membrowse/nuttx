@@ -131,10 +131,6 @@
  *
  */
 
-#define TCR_EL1_IPS_SHIFT           32U
-#define TCR_EL2_PS_SHIFT            16U
-#define TCR_EL3_PS_SHIFT            16U
-
 #define TCR_T0SZ_SHIFT              0U
 #define TCR_T0SZ(x)                 ((64 - (x)) << TCR_T0SZ_SHIFT)
 
@@ -184,25 +180,25 @@
 #define TCR_PS_BITS_4PB             0x6ULL
 
 #define CTR_EL0_DMINLINE_SHIFT      16
-#define CTR_EL0_DMINLINE_MASK       BIT_MASK(4)
+#define CTR_EL0_DMINLINE_MASK       GENMASK(3, 0)
 #define CTR_EL0_CWG_SHIFT           24
-#define CTR_EL0_CWG_MASK            BIT_MASK(4)
+#define CTR_EL0_CWG_MASK            GENMASK(3, 0)
 
 /* clidr_el1 */
 
 #define CLIDR_EL1_LOC_SHIFT          24
-#define CLIDR_EL1_LOC_MASK           BIT_MASK(3)
+#define CLIDR_EL1_LOC_MASK           GENMASK(2, 0)
 #define CLIDR_EL1_CTYPE_SHIFT(level) ((level) * 3)
-#define CLIDR_EL1_CTYPE_MASK         BIT_MASK(3)
+#define CLIDR_EL1_CTYPE_MASK         GENMASK(2, 0)
 
 /* ccsidr_el1 */
 
 #define CCSIDR_EL1_LN_SZ_SHIFT       0
-#define CCSIDR_EL1_LN_SZ_MASK        BIT_MASK(3)
+#define CCSIDR_EL1_LN_SZ_MASK        GENMASK(2, 0)
 #define CCSIDR_EL1_WAYS_SHIFT        3
-#define CCSIDR_EL1_WAYS_MASK         BIT_MASK(10)
+#define CCSIDR_EL1_WAYS_MASK         GENMASK(9, 0)
 #define CCSIDR_EL1_SETS_SHIFT        13
-#define CCSIDR_EL1_SETS_MASK         BIT_MASK(15)
+#define CCSIDR_EL1_SETS_MASK         GENMASK(14, 0)
 
 /* ttbr0/1_el1 */
 
@@ -410,7 +406,7 @@ static inline void mmu_invalidate_tlb_by_vaddr(uintptr_t vaddr)
   __asm__ __volatile__
     (
       "dsb ishst\n"
-      "tlbi vale1is, %0\n"
+      TLBI_VALEXIS ", %0\n"
       "dsb ish\n"
       "isb"
       :
@@ -432,7 +428,7 @@ static inline void mmu_invalidate_tlbs(void)
   __asm__ __volatile__
     (
       "dsb nshst\n"
-      "tlbi vmalle1\n"
+      TLBI_ALLEX "\n"
       "dsb nsh\n"
       "isb"
       :
@@ -454,7 +450,7 @@ static inline void mmu_invalidate_tlbs(void)
 
 static inline void mmu_write_ttbr0(uintptr_t reg)
 {
-  write_sysreg(reg, ttbr0_el1);
+  write_sysreg(reg, ttbr0_elx);
 
   /* Until this ISB, walks can still use the old table and cache its
    * entries after the TLB invalidation below.
@@ -477,7 +473,7 @@ static inline void mmu_write_ttbr0(uintptr_t reg)
 
 static inline uintptr_t mmu_read_ttbr0(void)
 {
-  return read_sysreg(ttbr0_el1);
+  return read_sysreg(ttbr0_elx);
 }
 
 /****************************************************************************
@@ -555,7 +551,7 @@ static inline uintptr_t mmu_ttbr_to_paddr(uintptr_t ttbr)
 
 static inline uintptr_t mmu_get_ttbr0_pgbase(void)
 {
-  return mmu_ttbr_to_paddr(read_sysreg(ttbr0_el1));
+  return mmu_ttbr_to_paddr(read_sysreg(ttbr0_elx));
 }
 
 /****************************************************************************

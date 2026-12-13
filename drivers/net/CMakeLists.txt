@@ -27,7 +27,7 @@ if(CONFIG_NET)
 
   if(CONFIG_MM_IOB)
     list(APPEND SRCS netdev_upperhalf.c)
-    if(CONFIG_DRIVERS_NOTENET)
+    if(CONFIG_DRIVERS_NOTENET OR CONFIG_SYSLOG_NETDEV)
       list(APPEND SRCS netdev_drivers.c)
     endif()
   endif()
@@ -151,6 +151,10 @@ if(CONFIG_NET)
 
     if(CONFIG_NET_PHY_MICROCHIP_KSZ9131)
       list(APPEND SRCS phy/microchip/ksz9131.c)
+    endif()
+
+    if(CONFIG_NET_PHY_NXP_TJA1120)
+      list(APPEND SRCS phy/nxp/tja1120.c phy/nxp/tja1120_fw.c)
     endif()
   endif()
 

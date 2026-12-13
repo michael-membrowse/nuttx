@@ -85,9 +85,6 @@ static int     cpuload_open(FAR struct file *filep, FAR const char *relpath,
 static int     cpuload_close(FAR struct file *filep);
 static ssize_t cpuload_read(FAR struct file *filep, FAR char *buffer,
                  size_t buflen);
-static int     cpuload_dup(FAR const struct file *oldp,
-                 FAR struct file *newp);
-static int     cpuload_stat(FAR const char *relpath, FAR struct stat *buf);
 
 /****************************************************************************
  * Public Data
@@ -103,17 +100,6 @@ const struct procfs_operations g_cpuload_operations =
   cpuload_open,       /* open */
   cpuload_close,      /* close */
   cpuload_read,       /* read */
-  NULL,               /* write */
-  NULL,               /* poll */
-
-  cpuload_dup,        /* dup */
-
-  NULL,              /* opendir */
-  NULL,              /* closedir */
-  NULL,              /* readdir */
-  NULL,              /* rewinddir */
-
-  cpuload_stat        /* stat */
 };
 
 /****************************************************************************
@@ -216,10 +202,10 @@ static ssize_t cpuload_read(FAR struct file *filep, FAR char *buffer,
        * for the IDLE thread.
        */
 #ifdef CONFIG_SMP
-      struct cpuload_s cpuloads[CONFIG_SMP_NCPUS];
+      struct cpuload_s cpuloads[CPU_SETSIZE];
       uint32_t i;
 
-      for (i = 0; i < CONFIG_SMP_NCPUS; i++)
+      for (i = 0; i < CPU_SETSIZE; i++)
         {
           DEBUGVERIFY(clock_cpuload(i, &cpuloads[i]));
           active += cpuloads[i].active;
@@ -280,64 +266,5 @@ static ssize_t cpuload_read(FAR struct file *filep, FAR char *buffer,
 
   return ret;
 }
-
-/****************************************************************************
- * Name: cpuload_dup
- *
- * Description:
- *   Duplicate open file data in the new file structure.
- *
- ****************************************************************************/
-
-static int cpuload_dup(FAR const struct file *oldp, FAR struct file *newp)
-{
-  FAR struct cpuload_file_s *oldattr;
-  FAR struct cpuload_file_s *newattr;
-
-  finfo("Dup %p->%p\n", oldp, newp);
-
-  /* Recover our private data from the old struct file instance */
-
-  oldattr = (FAR struct cpuload_file_s *)oldp->f_priv;
-  DEBUGASSERT(oldattr);
-
-  /* Allocate a new container to hold the task and attribute selection */
-
-  newattr = fs_heap_malloc(sizeof(struct cpuload_file_s));
-  if (!newattr)
-    {
-      ferr("ERROR: Failed to allocate file attributes\n");
-      return -ENOMEM;
-    }
-
-  /* The copy the file attributes from the old attributes to the new */
-
-  memcpy(newattr, oldattr, sizeof(struct cpuload_file_s));
-
-  /* Save the new attributes in the new file structure */
-
-  newp->f_priv = (FAR void *)newattr;
-  return OK;
-}
-
-/****************************************************************************
- * Name: cpuload_stat
- *
- * Description: Return information about a file or directory
- *
- ****************************************************************************/
-
-static int cpuload_stat(const char *relpath, struct stat *buf)
-{
-  /* "cpuload" is the name for a read-only file */
-
-  memset(buf, 0, sizeof(struct stat));
-  buf->st_mode = S_IFREG | S_IROTH | S_IRGRP | S_IRUSR;
-  return OK;
-}
-
-/****************************************************************************
- * Public Functions
- ****************************************************************************/
 
 #endif /* CONFIG_FS_PROCFS_EXCLUDE_CPULOAD */

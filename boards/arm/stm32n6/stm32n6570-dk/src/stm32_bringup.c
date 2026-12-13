@@ -34,7 +34,6 @@
 #include <nuttx/leds/userled.h>
 #include <nuttx/input/buttons.h>
 #include <nuttx/timers/rtc.h>
-#include <nuttx/net/realtek_phy.h>
 #include <nuttx/video/fb.h>
 
 #include "stm32_rtc.h"
@@ -69,6 +68,16 @@ int stm32_bringup(void)
 {
   int ret;
 
+#ifdef CONFIG_STM32N6570_DK_PSRAM
+  /* Map the PSRAM first so that later allocations can use it */
+
+  ret = stm32_psram_initialize();
+  if (ret < 0)
+    {
+      syslog(LOG_ERR, "ERROR: stm32_psram_initialize() failed: %d\n", ret);
+    }
+#endif
+
   /* Initialize the board features common to all STM32 boards: procfs and
    * the enabled I2C buses.
    */
@@ -79,16 +88,6 @@ int stm32_bringup(void)
       syslog(LOG_ERR, "ERROR: stm32_common_initialize() failed: %d\n",
              ret);
     }
-
-#ifdef CONFIG_NET_PHY_REALTEK_RTL8211F
-  /* Register the driver of the RTL8211F PHY of the RJ45 port */
-
-  ret = rtl8211f_register();
-  if (ret < 0)
-    {
-      syslog(LOG_ERR, "ERROR: rtl8211f_register() failed: %d\n", ret);
-    }
-#endif
 
 #if !defined(CONFIG_ARCH_LEDS) && defined(CONFIG_USERLED_LOWER)
   /* Register the LED driver */
@@ -117,6 +116,16 @@ int stm32_bringup(void)
   if (ret < 0)
     {
       syslog(LOG_ERR, "ERROR: rtc_initialize() failed: %d\n", ret);
+    }
+#endif
+
+#ifdef CONFIG_STM32N6570_DK_NOR
+  /* Register the NOR flash data partition and mount it */
+
+  ret = stm32_nor_initialize();
+  if (ret < 0)
+    {
+      syslog(LOG_ERR, "ERROR: stm32_nor_initialize() failed: %d\n", ret);
     }
 #endif
 

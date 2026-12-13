@@ -71,12 +71,14 @@ static ssize_t pseudofile_read(FAR struct file *filep, FAR char *buffer,
                                size_t buflen);
 static off_t   pseudofile_seek(FAR struct file *filep, off_t offset,
                                int whence);
+#ifdef CONFIG_FS_FILEMAP
 static int     pseudofile_mmap(FAR struct file *filep,
                                FAR struct mm_map_entry_s *map);
 static int     pseudofile_munmap(FAR struct task_group_s *group,
                                  FAR struct mm_map_entry_s *map,
                                  FAR void *start,
                                  size_t length);
+#endif
 #ifndef CONFIG_PSEUDOFS_FILE_READONLY
 static int     pseudofile_truncate(FAR struct file *filep, off_t length);
 #endif
@@ -100,7 +102,6 @@ static const struct file_operations g_pseudofile_ops =
 #endif
   pseudofile_seek,     /* seek */
   NULL,                /* ioctl */
-  pseudofile_mmap,     /* mmap */
 #ifdef CONFIG_PSEUDOFS_FILE_READONLY
   NULL,                /* truncate */
 #else
@@ -109,6 +110,9 @@ static const struct file_operations g_pseudofile_ops =
   NULL,                /* poll */
   NULL,                /* readv */
   NULL,                /* writev */
+#ifdef CONFIG_FS_FILEMAP
+  pseudofile_mmap,     /* mmap */
+#endif
 #ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
   pseudofile_unlink,   /* unlink */
 #endif
@@ -158,7 +162,7 @@ static void pseudofile_remove(FAR struct fs_pseudofile_s *pf)
 {
   nxmutex_unlock(&pf->lock);
   nxmutex_destroy(&pf->lock);
-  fs_heap_free(pf->content);
+  fs_large_free(pf->content);
   fs_heap_free(pf);
 }
 
@@ -199,7 +203,7 @@ static size_t pseudofile_buffersize(FAR struct fs_pseudofile_s *pf,
 
   if (pf->content != NULL)
     {
-      alloc = fs_heap_malloc_size(pf->content);
+      alloc = fs_large_malloc_size(pf->content);
     }
 
   if (alloc == 0)
@@ -227,7 +231,7 @@ static int pseudofile_expand(FAR struct inode *node,
   FAR void *tmp;
   size_t oldsize = node->i_size;
 
-  if (pf->content != NULL && fs_heap_malloc_size(pf->content) >= size)
+  if (pf->content != NULL && fs_large_malloc_size(pf->content) >= size)
     {
       if (size > oldsize)
         {
@@ -238,7 +242,7 @@ static int pseudofile_expand(FAR struct inode *node,
       return 0;
     }
 
-  tmp = fs_heap_realloc(pf->content, pseudofile_buffersize(pf, size));
+  tmp = fs_large_realloc(pf->content, pseudofile_buffersize(pf, size));
   if (tmp == NULL)
     {
       return -ENOMEM;
@@ -391,6 +395,7 @@ static off_t pseudofile_seek(FAR struct file *filep, off_t offset,
   return offset;
 }
 
+#ifdef CONFIG_FS_FILEMAP
 static int pseudofile_mmap(FAR struct file *filep,
                            FAR struct mm_map_entry_s *map)
 {
@@ -464,6 +469,7 @@ static int pseudofile_munmap(FAR struct task_group_s *group,
 
   return ret;
 }
+#endif
 
 #ifndef CONFIG_PSEUDOFS_FILE_READONLY
 static int pseudofile_truncate(FAR struct file *filep, off_t length)
@@ -488,7 +494,7 @@ static int pseudofile_truncate(FAR struct file *filep, off_t length)
     {
       FAR void *tmp;
 
-      tmp = fs_heap_realloc(pf->content, length);
+      tmp = fs_large_realloc(pf->content, length);
       if (tmp == NULL)
         {
           ret = -ENOMEM;

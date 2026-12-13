@@ -117,7 +117,10 @@
  */
 
 #define MMCSD_SCR_SPEC_1_10          (1)
-#define MMCSD_BLOCK_RDATADELAY  (100)      /* Wait up to 100MS to get one data block */
+
+/* Wait timeout to read one data block */
+
+#define MMCSD_BLOCK_RDATADELAY  CONFIG_MMCSD_BLOCK_RDATADELAY
 
 /* Wait timeout to write one data block */
 
@@ -526,7 +529,7 @@ static int mmcsd_get_scr(FAR struct mmcsd_state_s *priv, uint32_t scr[2])
 {
   int ret;
 #ifdef CONFIG_SDIO_DMA
-  bool drop = false;
+  bool drop = (priv->caps & SDIO_CAPS_DMASUPPORTED) == 0;
 #endif
 
 #if defined(CONFIG_SDIO_DMA) && defined(CONFIG_ARCH_HAVE_SDIO_PREFLIGHT)
@@ -534,7 +537,7 @@ static int mmcsd_get_scr(FAR struct mmcsd_state_s *priv, uint32_t scr[2])
    * will be able to before we commit the card to the operation.
    */
 
-  if ((priv->caps & SDIO_CAPS_DMASUPPORTED) != 0)
+  if (!drop)
     {
       ret = SDIO_DMAPREFLIGHT(priv->dev, (FAR uint8_t *)scr, 8);
       if (ret != OK)
@@ -558,7 +561,7 @@ static int mmcsd_get_scr(FAR struct mmcsd_state_s *priv, uint32_t scr[2])
 
   SDIO_BLOCKSETUP(priv->dev, 8, 1);
 #ifdef CONFIG_SDIO_DMA
-  if (!drop && (priv->caps & SDIO_CAPS_DMASUPPORTED) != 0)
+  if (!drop)
     {
       ret = SDIO_DMARECVSETUP(priv->dev, (FAR uint8_t *)scr, 8);
       if (ret != OK)
@@ -983,10 +986,9 @@ static void mmcsd_decode_csd(FAR struct mmcsd_state_s *priv, uint32_t csd[4])
   finfo("  FILE_FORMAT: %d ECC: %d (MMC) CRC: %d\n",
         decoded.fileformat, decoded.mmcecc, decoded.crc);
 
-  finfo("Capacity: %luKB, Block size: %dB, nblocks: %d wrprotect: %d\n",
-        (unsigned long)MMCSD_CAPACITY(priv->part[0].nblocks,
-                                      priv->blockshift),
-        priv->blocksize, priv->part[0].nblocks, priv->wrprotect);
+  finfo("Capacity: %ju KB, Block size: %dB, nblocks: %ju wrprotect: %d\n",
+        (uintmax_t)MMCSD_CAPACITY(priv->part[0].nblocks, priv->blockshift),
+        priv->blocksize, (uintmax_t)priv->part[0].nblocks, priv->wrprotect);
 #endif
 }
 
@@ -3391,7 +3393,7 @@ static int mmcsd_mmcinitialize(FAR struct mmcsd_state_s *priv)
    * and BUS width but it has to be done in data-transfer mode.
    */
 
-  if (IS_BLOCK(priv->type))
+  if (IS_MMC(priv->type))
     {
       finfo("Card supports eMMC spec 4.0 (or greater). Reading ext_csd.\n");
       ret = mmcsd_read_extcsd(priv, extcsd);
