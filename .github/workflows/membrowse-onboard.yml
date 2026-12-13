@@ -41,7 +41,9 @@ jobs:
       - name: Clone nuttx-apps
         run: |
           git config --global --add safe.directory '*'
-          git clone --depth=1 https://github.com/apache/nuttx-apps.git ../apps
+          # Full history (blobs fetched on demand): each commit is built
+          # against the apps of its own date, below.
+          git clone --filter=blob:none https://github.com/apache/nuttx-apps.git ../apps
 
       - name: Install membrowse
         run: python3 -m pip install --no-cache-dir membrowse
@@ -65,6 +67,11 @@ jobs:
           LINKER_VARS: ${{ matrix.linker_vars }}
         run: |
           BUILD_SCRIPT=$(cat <<'BUILD_EOF'
+          # Build against the apps as they were when this commit was made:
+          # the apps' master follows nuttx's, so an older commit does not
+          # build with today's apps.
+          APPS_REV=$(git -C ../apps rev-list -1 --before="$(git log -1 --format=%cI HEAD)" origin/master)
+          git -C ../apps checkout -q "$APPS_REV"
           ./tools/configure.sh -l ${{ matrix.board_config }}
           echo CONFIG_DEBUG_SYMBOLS=y >> .config
           echo CONFIG_DEBUG_LINK_MAP=y >> .config
