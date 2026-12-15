@@ -16,6 +16,8 @@ jobs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: master
       - id: set-matrix
         run: echo "matrix=$(jq -c '.' .github/membrowse-targets.json)" >> $GITHUB_OUTPUT
 
@@ -36,6 +38,7 @@ jobs:
       - name: Checkout nuttx
         uses: actions/checkout@v7
         with:
+          ref: master
           fetch-depth: 0
 
       - name: Clone nuttx-apps
@@ -57,8 +60,8 @@ jobs:
         # The CI container's default shell is sh, which has no arrays.
         shell: bash
         env:
-          MEMBROWSE_API_KEY: ${{ secrets.MEMBROWSE_API_KEY }}
-          MEMBROWSE_API_URL: ${{ vars.MEMBROWSE_API_URL }}
+          MEMBROWSE_API_KEY: ${{ secrets.MEMBROWSE_API_KEY_PYTHON }}
+          MEMBROWSE_API_URL: https://core-test-dot-membrowse.uc.r.appspot.com
           NUM_COMMITS: ${{ github.event.inputs.num_commits }}
           TARGET_NAME: ${{ matrix.target_name }}
           ELF: ${{ matrix.elf }}
